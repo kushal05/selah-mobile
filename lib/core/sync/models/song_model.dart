@@ -85,6 +85,11 @@ class SongModel implements SyncEntity {
   /// Free-form notes or references related to the song
   final String notes;
 
+  /// Id of the catalog song this one was copied from, or null for a song typed
+  /// by hand. Set once at creation and carried through every update, so it is
+  /// deliberately not in [mergeableFields].
+  final String? catalogSongId;
+
   /// Whether song has chord annotations (structured or legacy)
   final bool hasChords;
 
@@ -123,6 +128,7 @@ class SongModel implements SyncEntity {
     required this.preview,
     required this.tags,
     this.notes = '',
+    this.catalogSongId,
     required this.hasChords,
     required this.isFavorite,
     required this.updatedAt,
@@ -186,6 +192,7 @@ class SongModel implements SyncEntity {
       'preview': preview,
       'tags': tags,
       'notes': notes,
+      if (catalogSongId != null) 'catalogSongId': catalogSongId,
       'hasChords': hasChords,
       'isFavorite': isFavorite,
       'updatedAt': updatedAt,
@@ -212,6 +219,7 @@ class SongModel implements SyncEntity {
       preview: json['preview'] as String? ?? '',
       tags: json['tags'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
+      catalogSongId: json['catalogSongId'] as String?,
       hasChords: _parseBool(json['hasChords']),
       isFavorite: _parseBool(json['isFavorite']),
       updatedAt: json['updatedAt'] as int,
@@ -251,6 +259,7 @@ class SongModel implements SyncEntity {
     String? book,
     String tags = '',
     String notes = '',
+    String? catalogSongId,
   }) {
     final now = TestClock.now();
     final preview = _generatePreview(lyrics);
@@ -273,6 +282,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: false,
       updatedAt: now,
@@ -336,6 +346,7 @@ class SongModel implements SyncEntity {
       preview: lyrics != null ? _generatePreview(newLyrics) : preview,
       tags: tags ?? this.tags,
       notes: notes ?? this.notes,
+      catalogSongId: catalogSongId,
       hasChords: newChords.isNotEmpty || newChordLinesJson.isNotEmpty,
       isFavorite: isFavorite ?? this.isFavorite,
       updatedAt: now,
@@ -368,6 +379,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: TestClock.now(),
@@ -396,6 +408,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: now,
@@ -423,6 +436,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: TestClock.now(),

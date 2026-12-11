@@ -27,6 +27,7 @@ import '../../features/songs/presentation/screens/songs_home_screen.dart';
 import '../../features/songs/presentation/screens/song_detail_screen.dart';
 import '../../features/songs/presentation/screens/add_song_screen.dart';
 import '../../features/songs/presentation/screens/song_search_screen.dart';
+import '../../features/songs/presentation/screens/catalog_song_preview_screen.dart';
 import '../../features/search/presentation/screens/global_search_screen.dart';
 import '../../features/bible_search/presentation/screens/bible_search_screen.dart';
 import '../../features/bible/presentation/screens/bible_home_screen.dart';
@@ -701,6 +702,13 @@ StatefulShellBranch _songsBranch() {
           GoRoute(
             path: 'search',
             builder: (_, _) => const SongSearchScreen(),
+          ),
+          // Before ':songId', which would otherwise take 'catalog' for an id.
+          GoRoute(
+            path: 'catalog/:catalogSongId',
+            builder: (context, state) => CatalogSongPreviewScreen(
+              catalogSongId: state.pathParameters['catalogSongId']!,
+            ),
           ),
           GoRoute(
             path: ':songId',

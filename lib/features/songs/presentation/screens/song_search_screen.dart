@@ -12,11 +12,23 @@ import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
 import '../../../../core/theme/theme_colors.dart';
 import '../../../../l10n/l10n.dart';
+import '../widgets/catalog_search_results.dart';
 import '../widgets/song_filter_dialog.dart';
+
+/// Which songs the search box looks through.
+enum _SongSearchScope {
+  /// The user's own library: offline, with the combinable filters.
+  mySongs,
+
+  /// The hosted song catalog: online only, language filter, add-to-library.
+  catalog,
+}
 
 /// Dedicated Song Search screen with combinable filters.
 /// Filters: tags (multi-select), scale/key (single), folder, free-text (title).
-/// Runs entirely offline using Realm/Drift queries.
+///
+/// "My songs" runs entirely offline using Drift queries. "Catalog" searches the
+/// hosted song catalog on the server and can add a result to the library.
 class SongSearchScreen extends ConsumerStatefulWidget {
   const SongSearchScreen({super.key});
 
@@ -36,6 +48,12 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
   // be mutated in place from inside a bottom sheet, which is how the screen came
   // to show a selection it had never searched with.
   SongSearchFilters _filters = SongSearchFilters.none;
+
+  _SongSearchScope _scope = _SongSearchScope.mySongs;
+
+  /// The trimmed, debounced text the catalog view is searching for. Held apart
+  /// from the controller so the catalog is not asked on every keystroke.
+  String _catalogQuery = '';
 
   /// Held from the tap until the dialog closes. The dialog waits on three
   /// loads before it appears, and a second tap in that gap opened a second
@@ -61,9 +79,32 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
     // Trigger rebuild so the clear button appears/disappears
     setState(() {});
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () {
+    _debounce = Timer(const Duration(milliseconds: 250), _applyQuery);
+  }
+
+  /// Sends the current text to whichever scope is showing.
+  void _applyQuery() {
+    if (!mounted) return;
+    if (_scope == _SongSearchScope.catalog) {
+      final query = _searchController.text.trim();
+      if (query != _catalogQuery) setState(() => _catalogQuery = query);
+    } else {
       _performSearch();
+    }
+  }
+
+  void _setScope(_SongSearchScope scope) {
+    if (scope == _scope) return;
+    _debounce?.cancel();
+    setState(() {
+      _scope = scope;
+      if (scope == _SongSearchScope.catalog) {
+        _catalogQuery = _searchController.text.trim();
+      }
     });
+    // The local results were last computed for whatever was typed before the
+    // switch, so they are brought up to date on the way back.
+    if (scope == _SongSearchScope.mySongs) _performSearch();
   }
 
   /// Bumped by every search; only the newest may write results.
@@ -142,8 +183,29 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: _buildSearchField(context),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<_SongSearchScope>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: _SongSearchScope.mySongs,
+                      label: Text(l10n(context).songScopeMySongs),
+                    ),
+                    ButtonSegment(
+                      value: _SongSearchScope.catalog,
+                      label: Text(l10n(context).songScopeCatalog),
+                    ),
+                  ],
+                  selected: {_scope},
+                  onSelectionChanged: (s) => _setScope(s.first),
+                ),
+              ),
             ),
 
             const Divider(height: 1),
@@ -181,7 +243,9 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
         autofocus: true,
         cursorColor: ink,
         decoration: InputDecoration(
-          hintText: l10n(context).searchTitleTagsOrLyrics,
+          hintText: _scope == _SongSearchScope.catalog
+              ? l10n(context).searchCatalogHint
+              : l10n(context).searchTitleTagsOrLyrics,
           filled: true,
           fillColor: AppTheme.orange.withValues(alpha: AppTheme.alphaLight),
           prefixIcon: Icon(Icons.search, color: ink),
@@ -195,10 +259,13 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
                   onPressed: () {
                     _searchController.clear();
                     setState(() {});
-                    _performSearch();
+                    _debounce?.cancel();
+                    _applyQuery();
                   },
                 ),
-              _buildFilterButton(context),
+              // The filters (key, tags, songbook) describe the user's own songs;
+              // the catalog has only a language filter, in its own view.
+              if (_scope == _SongSearchScope.mySongs) _buildFilterButton(context),
             ],
           ),
           border: OutlineInputBorder(
@@ -312,6 +379,10 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
   }
 
   Widget _buildResults() {
+    if (_scope == _SongSearchScope.catalog) {
+      return CatalogSearchResults(query: _catalogQuery);
+    }
+
     if (_isLoading) {
       return const ListTileSkeletonList(count: 6, hasLeading: false);
     }

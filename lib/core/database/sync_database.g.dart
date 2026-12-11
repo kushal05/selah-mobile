@@ -7445,6 +7445,17 @@ class $SongsTable extends Songs with TableInfo<$SongsTable, Song> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _catalogSongIdMeta = const VerificationMeta(
+    'catalogSongId',
+  );
+  @override
+  late final GeneratedColumn<String> catalogSongId = GeneratedColumn<String>(
+    'catalog_song_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _chordLinesMeta = const VerificationMeta(
     'chordLines',
   );
@@ -7564,6 +7575,7 @@ class $SongsTable extends Songs with TableInfo<$SongsTable, Song> {
     tags,
     scale,
     notes,
+    catalogSongId,
     chordLines,
     hasChords,
     isFavorite,
@@ -7659,6 +7671,15 @@ class $SongsTable extends Songs with TableInfo<$SongsTable, Song> {
       context.handle(
         _notesMeta,
         notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    if (data.containsKey('catalog_song_id')) {
+      context.handle(
+        _catalogSongIdMeta,
+        catalogSongId.isAcceptableOrUnknown(
+          data['catalog_song_id']!,
+          _catalogSongIdMeta,
+        ),
       );
     }
     if (data.containsKey('chord_lines')) {
@@ -7779,6 +7800,10 @@ class $SongsTable extends Songs with TableInfo<$SongsTable, Song> {
         DriftSqlType.string,
         data['${effectivePrefix}notes'],
       )!,
+      catalogSongId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}catalog_song_id'],
+      ),
       chordLines: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}chord_lines'],
@@ -7862,6 +7887,12 @@ class Song extends DataClass implements Insertable<Song> {
   /// (e.g. author, source URL, performance notes)
   final String notes;
 
+  /// Id of the catalog song this one was copied from (null for songs typed by
+  /// hand). Set once, when the user adds a song from the hosted catalog; it is
+  /// never edited afterwards, so it is not a mergeable field. Lets catalog
+  /// search mark songs already in the library.
+  final String? catalogSongId;
+
   /// Structured chord lines as JSON array, stored separately from lyrics.
   /// Each entry: {"lineIndex": int, "rawChords": "G D Em C"}
   /// lineIndex maps to the corresponding lyric line.
@@ -7905,6 +7936,7 @@ class Song extends DataClass implements Insertable<Song> {
     required this.tags,
     required this.scale,
     required this.notes,
+    this.catalogSongId,
     required this.chordLines,
     required this.hasChords,
     required this.isFavorite,
@@ -7934,6 +7966,9 @@ class Song extends DataClass implements Insertable<Song> {
     map['tags'] = Variable<String>(tags);
     map['scale'] = Variable<String>(scale);
     map['notes'] = Variable<String>(notes);
+    if (!nullToAbsent || catalogSongId != null) {
+      map['catalog_song_id'] = Variable<String>(catalogSongId);
+    }
     map['chord_lines'] = Variable<String>(chordLines);
     map['has_chords'] = Variable<int>(hasChords);
     map['is_favorite'] = Variable<int>(isFavorite);
@@ -7964,6 +7999,9 @@ class Song extends DataClass implements Insertable<Song> {
       tags: Value(tags),
       scale: Value(scale),
       notes: Value(notes),
+      catalogSongId: catalogSongId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(catalogSongId),
       chordLines: Value(chordLines),
       hasChords: Value(hasChords),
       isFavorite: Value(isFavorite),
@@ -7996,6 +8034,7 @@ class Song extends DataClass implements Insertable<Song> {
       tags: serializer.fromJson<String>(json['tags']),
       scale: serializer.fromJson<String>(json['scale']),
       notes: serializer.fromJson<String>(json['notes']),
+      catalogSongId: serializer.fromJson<String?>(json['catalogSongId']),
       chordLines: serializer.fromJson<String>(json['chordLines']),
       hasChords: serializer.fromJson<int>(json['hasChords']),
       isFavorite: serializer.fromJson<int>(json['isFavorite']),
@@ -8023,6 +8062,7 @@ class Song extends DataClass implements Insertable<Song> {
       'tags': serializer.toJson<String>(tags),
       'scale': serializer.toJson<String>(scale),
       'notes': serializer.toJson<String>(notes),
+      'catalogSongId': serializer.toJson<String?>(catalogSongId),
       'chordLines': serializer.toJson<String>(chordLines),
       'hasChords': serializer.toJson<int>(hasChords),
       'isFavorite': serializer.toJson<int>(isFavorite),
@@ -8048,6 +8088,7 @@ class Song extends DataClass implements Insertable<Song> {
     String? tags,
     String? scale,
     String? notes,
+    Value<String?> catalogSongId = const Value.absent(),
     String? chordLines,
     int? hasChords,
     int? isFavorite,
@@ -8070,6 +8111,9 @@ class Song extends DataClass implements Insertable<Song> {
     tags: tags ?? this.tags,
     scale: scale ?? this.scale,
     notes: notes ?? this.notes,
+    catalogSongId: catalogSongId.present
+        ? catalogSongId.value
+        : this.catalogSongId,
     chordLines: chordLines ?? this.chordLines,
     hasChords: hasChords ?? this.hasChords,
     isFavorite: isFavorite ?? this.isFavorite,
@@ -8094,6 +8138,9 @@ class Song extends DataClass implements Insertable<Song> {
       tags: data.tags.present ? data.tags.value : this.tags,
       scale: data.scale.present ? data.scale.value : this.scale,
       notes: data.notes.present ? data.notes.value : this.notes,
+      catalogSongId: data.catalogSongId.present
+          ? data.catalogSongId.value
+          : this.catalogSongId,
       chordLines: data.chordLines.present
           ? data.chordLines.value
           : this.chordLines,
@@ -8127,6 +8174,7 @@ class Song extends DataClass implements Insertable<Song> {
           ..write('tags: $tags, ')
           ..write('scale: $scale, ')
           ..write('notes: $notes, ')
+          ..write('catalogSongId: $catalogSongId, ')
           ..write('chordLines: $chordLines, ')
           ..write('hasChords: $hasChords, ')
           ..write('isFavorite: $isFavorite, ')
@@ -8154,6 +8202,7 @@ class Song extends DataClass implements Insertable<Song> {
     tags,
     scale,
     notes,
+    catalogSongId,
     chordLines,
     hasChords,
     isFavorite,
@@ -8180,6 +8229,7 @@ class Song extends DataClass implements Insertable<Song> {
           other.tags == this.tags &&
           other.scale == this.scale &&
           other.notes == this.notes &&
+          other.catalogSongId == this.catalogSongId &&
           other.chordLines == this.chordLines &&
           other.hasChords == this.hasChords &&
           other.isFavorite == this.isFavorite &&
@@ -8204,6 +8254,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
   final Value<String> tags;
   final Value<String> scale;
   final Value<String> notes;
+  final Value<String?> catalogSongId;
   final Value<String> chordLines;
   final Value<int> hasChords;
   final Value<int> isFavorite;
@@ -8227,6 +8278,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
     this.tags = const Value.absent(),
     this.scale = const Value.absent(),
     this.notes = const Value.absent(),
+    this.catalogSongId = const Value.absent(),
     this.chordLines = const Value.absent(),
     this.hasChords = const Value.absent(),
     this.isFavorite = const Value.absent(),
@@ -8251,6 +8303,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
     this.tags = const Value.absent(),
     this.scale = const Value.absent(),
     this.notes = const Value.absent(),
+    this.catalogSongId = const Value.absent(),
     this.chordLines = const Value.absent(),
     this.hasChords = const Value.absent(),
     this.isFavorite = const Value.absent(),
@@ -8279,6 +8332,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
     Expression<String>? tags,
     Expression<String>? scale,
     Expression<String>? notes,
+    Expression<String>? catalogSongId,
     Expression<String>? chordLines,
     Expression<int>? hasChords,
     Expression<int>? isFavorite,
@@ -8303,6 +8357,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
       if (tags != null) 'tags': tags,
       if (scale != null) 'scale': scale,
       if (notes != null) 'notes': notes,
+      if (catalogSongId != null) 'catalog_song_id': catalogSongId,
       if (chordLines != null) 'chord_lines': chordLines,
       if (hasChords != null) 'has_chords': hasChords,
       if (isFavorite != null) 'is_favorite': isFavorite,
@@ -8329,6 +8384,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
     Value<String>? tags,
     Value<String>? scale,
     Value<String>? notes,
+    Value<String?>? catalogSongId,
     Value<String>? chordLines,
     Value<int>? hasChords,
     Value<int>? isFavorite,
@@ -8353,6 +8409,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
       tags: tags ?? this.tags,
       scale: scale ?? this.scale,
       notes: notes ?? this.notes,
+      catalogSongId: catalogSongId ?? this.catalogSongId,
       chordLines: chordLines ?? this.chordLines,
       hasChords: hasChords ?? this.hasChords,
       isFavorite: isFavorite ?? this.isFavorite,
@@ -8405,6 +8462,9 @@ class SongsCompanion extends UpdateCompanion<Song> {
     if (notes.present) {
       map['notes'] = Variable<String>(notes.value);
     }
+    if (catalogSongId.present) {
+      map['catalog_song_id'] = Variable<String>(catalogSongId.value);
+    }
     if (chordLines.present) {
       map['chord_lines'] = Variable<String>(chordLines.value);
     }
@@ -8453,6 +8513,7 @@ class SongsCompanion extends UpdateCompanion<Song> {
           ..write('tags: $tags, ')
           ..write('scale: $scale, ')
           ..write('notes: $notes, ')
+          ..write('catalogSongId: $catalogSongId, ')
           ..write('chordLines: $chordLines, ')
           ..write('hasChords: $hasChords, ')
           ..write('isFavorite: $isFavorite, ')
@@ -34950,6 +35011,7 @@ typedef $$SongsTableCreateCompanionBuilder =
       Value<String> tags,
       Value<String> scale,
       Value<String> notes,
+      Value<String?> catalogSongId,
       Value<String> chordLines,
       Value<int> hasChords,
       Value<int> isFavorite,
@@ -34975,6 +35037,7 @@ typedef $$SongsTableUpdateCompanionBuilder =
       Value<String> tags,
       Value<String> scale,
       Value<String> notes,
+      Value<String?> catalogSongId,
       Value<String> chordLines,
       Value<int> hasChords,
       Value<int> isFavorite,
@@ -35052,6 +35115,11 @@ class $$SongsTableFilterComposer extends Composer<_$SyncDatabase, $SongsTable> {
 
   ColumnFilters<String> get notes => $composableBuilder(
     column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get catalogSongId => $composableBuilder(
+    column: $table.catalogSongId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -35170,6 +35238,11 @@ class $$SongsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get catalogSongId => $composableBuilder(
+    column: $table.catalogSongId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get chordLines => $composableBuilder(
     column: $table.chordLines,
     builder: (column) => ColumnOrderings(column),
@@ -35261,6 +35334,11 @@ class $$SongsTableAnnotationComposer
   GeneratedColumn<String> get notes =>
       $composableBuilder(column: $table.notes, builder: (column) => column);
 
+  GeneratedColumn<String> get catalogSongId => $composableBuilder(
+    column: $table.catalogSongId,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get chordLines => $composableBuilder(
     column: $table.chordLines,
     builder: (column) => column,
@@ -35335,6 +35413,7 @@ class $$SongsTableTableManager
                 Value<String> tags = const Value.absent(),
                 Value<String> scale = const Value.absent(),
                 Value<String> notes = const Value.absent(),
+                Value<String?> catalogSongId = const Value.absent(),
                 Value<String> chordLines = const Value.absent(),
                 Value<int> hasChords = const Value.absent(),
                 Value<int> isFavorite = const Value.absent(),
@@ -35358,6 +35437,7 @@ class $$SongsTableTableManager
                 tags: tags,
                 scale: scale,
                 notes: notes,
+                catalogSongId: catalogSongId,
                 chordLines: chordLines,
                 hasChords: hasChords,
                 isFavorite: isFavorite,
@@ -35383,6 +35463,7 @@ class $$SongsTableTableManager
                 Value<String> tags = const Value.absent(),
                 Value<String> scale = const Value.absent(),
                 Value<String> notes = const Value.absent(),
+                Value<String?> catalogSongId = const Value.absent(),
                 Value<String> chordLines = const Value.absent(),
                 Value<int> hasChords = const Value.absent(),
                 Value<int> isFavorite = const Value.absent(),
@@ -35406,6 +35487,7 @@ class $$SongsTableTableManager
                 tags: tags,
                 scale: scale,
                 notes: notes,
+                catalogSongId: catalogSongId,
                 chordLines: chordLines,
                 hasChords: hasChords,
                 isFavorite: isFavorite,

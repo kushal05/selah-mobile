@@ -1041,6 +1041,179 @@ void main() {
     });
   });
 
+  group('catalog provenance (song.catalogSongId)', () {
+    /// A song operation as the server would hand it to device B.
+    OplogEntry songOp(
+      String id, {
+      required OplogOperation operation,
+      required int version,
+      required int serverTimestamp,
+      String title = 'From server',
+      Object? catalogSongId = 'absent',
+    }) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final op = OplogEntry(
+        opId: 'server-song-$id-v$version',
+        entityType: OplogEntityType.song,
+        entityId: id,
+        operation: operation,
+        payload: {
+          'id': id,
+          'userId': _userId,
+          'title': title,
+          'folderId': null,
+          'lyrics': '',
+          'chords': '',
+          'language': 'English',
+          'tags': '',
+          'scale': '',
+          'chordLines': '',
+          'notes': '',
+          'hasChords': false,
+          'isFavorite': false,
+          'updatedAt': now + version * 1000,
+          'version': version,
+          'deleted': false,
+          'createdAt': now,
+          // Absent unless a test says otherwise: that is what a build that
+          // predates the column sends.
+          if (catalogSongId != 'absent') 'catalogSongId': catalogSongId,
+        },
+        timestamp: now + version * 1000,
+        deviceId: 'server',
+        entityVersion: version,
+      );
+      api.addRemoteOperation(op, serverTimestamp: serverTimestamp);
+      return op;
+    }
+
+    Future<String?> catalogIdOnB(String songId) async => (await (dbB.select(
+            dbB.songs)
+          ..where((s) => s.id.equals(songId)))
+        .getSingle())
+        .catalogSongId;
+
+    // The device that made the change. Its oplog payload is built from the
+    // model, its own row from a separate conversion, so a bug in either shows
+    // up on only one side; reading just device B misses a lost local value.
+    Future<String?> catalogIdOnA(String songId) async => (await (dbA.select(
+            dbA.songs)
+          ..where((s) => s.id.equals(songId)))
+        .getSingle())
+        .catalogSongId;
+
+    test('a song added from the catalog keeps its catalog id on another device',
+        () async {
+      final song = await songRepoA.createSong(
+        userId: _userId,
+        title: 'Yehovaa mahima nee meeda',
+        catalogSongId: 'cat-1',
+      );
+
+      expect((await engineA.syncNow()).success, isTrue);
+      expect((await engineB.syncNow()).success, isTrue);
+
+      expect(await catalogIdOnA(song.id), 'cat-1',
+          reason: 'the device that added it must keep the id locally too');
+      expect(await catalogIdOnB(song.id), 'cat-1');
+      // What the search screen asks, on the device that added it.
+      expect(
+        await songRepoA.getLibrarySongIdsByCatalogId(_userId, ['cat-1']),
+        {'cat-1': song.id},
+      );
+    });
+
+    test('a song typed by hand has no catalog id on either device', () async {
+      final song =
+          await songRepoA.createSong(userId: _userId, title: 'Typed by hand');
+
+      await engineA.syncNow();
+      await engineB.syncNow();
+
+      expect(await catalogIdOnB(song.id), isNull);
+    });
+
+    test('an update from a build that predates the column keeps the id',
+        () async {
+      // Device B has the song with its catalog id. An older build then edits
+      // the title; its update has no catalogSongId key. Absent is not
+      // "cleared", so the id must survive.
+      songOp('song-cat-1',
+          operation: OplogOperation.insert,
+          version: 1,
+          serverTimestamp: 9000000000001,
+          catalogSongId: 'cat-1');
+      await engineB.syncNow();
+      expect(await catalogIdOnB('song-cat-1'), 'cat-1');
+
+      songOp('song-cat-1',
+          operation: OplogOperation.update,
+          version: 2,
+          serverTimestamp: 9000000000002,
+          title: 'Renamed on an old build');
+      await engineB.syncNow();
+
+      final row = await (dbB.select(dbB.songs)
+            ..where((s) => s.id.equals('song-cat-1')))
+          .getSingle();
+      expect(row.title, 'Renamed on an old build',
+          reason: 'the update itself must have applied');
+      expect(row.catalogSongId, 'cat-1');
+    });
+
+    test('an update that states the id sets it, and null clears it', () async {
+      songOp('song-cat-2',
+          operation: OplogOperation.insert,
+          version: 1,
+          serverTimestamp: 9000000000011);
+      await engineB.syncNow();
+      expect(await catalogIdOnB('song-cat-2'), isNull);
+
+      songOp('song-cat-2',
+          operation: OplogOperation.update,
+          version: 2,
+          serverTimestamp: 9000000000012,
+          catalogSongId: 'cat-2');
+      await engineB.syncNow();
+      expect(await catalogIdOnB('song-cat-2'), 'cat-2');
+
+      songOp('song-cat-2',
+          operation: OplogOperation.update,
+          version: 3,
+          serverTimestamp: 9000000000013,
+          catalogSongId: null);
+      await engineB.syncNow();
+      expect(await catalogIdOnB('song-cat-2'), isNull);
+    });
+
+    test('editing, trashing and restoring a copy keeps its catalog id',
+        () async {
+      final song = await songRepoA.createSong(
+        userId: _userId,
+        title: 'Original',
+        catalogSongId: 'cat-3',
+      );
+      await songRepoA.updateSong(id: song.id, title: 'Edited');
+      await songRepoA.toggleFavorite(song.id);
+      await engineA.syncNow();
+      await engineB.syncNow();
+      expect(await catalogIdOnA(song.id), 'cat-3');
+      expect(await catalogIdOnB(song.id), 'cat-3');
+
+      // moveToTrash and restoreFromTrash each rebuild the whole model; a field
+      // they forgot to copy would be wiped on the next sync.
+      await songRepoA.trashSong(song.id);
+      expect(await catalogIdOnA(song.id), 'cat-3',
+          reason: 'trashing rebuilds the model and rewrites the row');
+      await songRepoA.restoreSong(song.id);
+      expect(await catalogIdOnA(song.id), 'cat-3',
+          reason: 'so does restoring');
+      await engineA.syncNow();
+      await engineB.syncNow();
+      expect(await catalogIdOnB(song.id), 'cat-3');
+    });
+  });
+
   group('song tag weights (song_tag.weight)', () {
     Map<String, dynamic> link(String id, {int version = 1, Object? weight = 'absent'}) {
       final now = DateTime.now().millisecondsSinceEpoch;
