@@ -70,6 +70,18 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- Google sign-in. GoogleService-Info.plist is not part of the app bundle, so
+	     without these the Google SDK has no configuration and raises
+	     "No active configuration" the moment the button is tapped — a crash, on
+	     every iOS build. GIDClientID is the iOS OAuth client (its reversed form is
+	     the URL scheme registered above); GIDServerClientID is the Web client the
+	     backend verifies the ID token against, the same value as
+	     GOOGLE_SERVER_CLIENT_ID in flavors/*.json. Without a client ID the plugin
+	     also ignores the server client ID Dart passes in. -->
+	<key>GIDClientID</key>
+	<string>290254642130-fg8rtbi81ro0079bttflp32ftrct3qs4.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>290254642130-8ceig7g9gg5idj75c8jhbh3dsohag0qa.apps.googleusercontent.com</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
