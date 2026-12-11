@@ -58,6 +58,7 @@ import '../services/api_interceptor.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
 import '../services/group_join_service.dart';
+import '../services/catalog_api_service.dart';
 import '../services/public_share_api_service.dart';
 import '../services/user_search_service.dart';
 import '../models/preacher_model.dart';
@@ -1028,6 +1029,14 @@ final groupJoinServiceProvider = Provider<GroupJoinService>((ref) {
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
   return GroupJoinService(config: config, authService: authService, interceptor: interceptor);
+});
+
+/// Provider for the hosted song catalog (online-only search + fetch)
+final catalogApiServiceProvider = Provider<CatalogApiService>((ref) {
+  final config = ref.watch(syncConfigProvider);
+  final authService = ref.watch(authServiceProvider);
+  final interceptor = ref.watch(apiInterceptorProvider);
+  return CatalogApiService(config: config, authService: authService, interceptor: interceptor);
 });
 
 /// Provider for public-link share tokens (create/list/revoke + resolve)

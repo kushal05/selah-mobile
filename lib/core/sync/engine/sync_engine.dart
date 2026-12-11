@@ -1883,6 +1883,9 @@ class SyncEngine {
                   remoteOp.payload['chordLines'] as String? ?? '',
                 ),
                 notes: Value(remoteOp.payload['notes'] as String? ?? ''),
+                catalogSongId: Value(
+                  remoteOp.payload['catalogSongId'] as String?,
+                ),
                 hasChords: Value(_asIntFlag(remoteOp.payload['hasChords'])),
                 isFavorite: Value(_asIntFlag(remoteOp.payload['isFavorite'])),
                 updatedAt: Value(remoteOp.payload['updatedAt'] as int),
@@ -1925,6 +1928,12 @@ class SyncEngine {
           scale: Value(remoteOp.payload['scale'] as String? ?? ''),
           chordLines: Value(remoteOp.payload['chordLines'] as String? ?? ''),
           notes: Value(remoteOp.payload['notes'] as String? ?? ''),
+          // An update from a build that predates catalogSongId has no such key.
+          // Absent means "not mentioned", not "cleared": writing null would
+          // wipe the id this device already holds.
+          catalogSongId: remoteOp.payload.containsKey('catalogSongId')
+              ? Value(remoteOp.payload['catalogSongId'] as String?)
+              : const Value.absent(),
           hasChords: Value(_asIntFlag(remoteOp.payload['hasChords'])),
           isFavorite: Value(_asIntFlag(remoteOp.payload['isFavorite'])),
           updatedAt: Value(remoteOp.payload['updatedAt'] as int),

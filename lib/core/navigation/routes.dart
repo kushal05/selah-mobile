@@ -59,6 +59,7 @@ abstract class Routes {
   static const songs = '/songs';
   static const songNew = '/songs/new';
   static const songSearch = '/songs/search';
+  static const songCatalogDetail = '/songs/catalog/:catalogSongId';
   static const songDetail = '/songs/:songId';
   static const songEdit = '/songs/:songId/edit';
 

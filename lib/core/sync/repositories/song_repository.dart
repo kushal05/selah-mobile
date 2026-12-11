@@ -244,6 +244,7 @@ class SongRepository extends BaseSyncRepository<SongModel> {
       preview: row.read<String>('preview'),
       tags: row.read<String>('tags'),
       notes: row.read<String>('notes'),
+      catalogSongId: row.readNullable<String>('catalog_song_id'),
       hasChords: row.read<int>('has_chords') == 1,
       isFavorite: row.read<int>('is_favorite') == 1,
       updatedAt: row.read<int>('updated_at'),
@@ -346,6 +347,7 @@ class SongRepository extends BaseSyncRepository<SongModel> {
     String? book,
     String tags = '',
     String notes = '',
+    String? catalogSongId,
   }) async {
     final song = SongModel.create(
       id: generateId(),
@@ -360,6 +362,7 @@ class SongRepository extends BaseSyncRepository<SongModel> {
       book: book,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
     );
 
     final oplogEntry = createInsertOp(song);
@@ -437,6 +440,29 @@ class SongRepository extends BaseSyncRepository<SongModel> {
     });
 
     return updated;
+  }
+
+  /// For each of [catalogSongIds] the user already has in their library, the
+  /// id of that library song. A catalog song counts as present only while its
+  /// copy is live: deleted or trashed copies do not, so the user can add it
+  /// again. If a song was added twice (two devices offline), the oldest copy
+  /// is the one reported.
+  Future<Map<String, String>> getLibrarySongIdsByCatalogId(
+    String userId,
+    Iterable<String> catalogSongIds,
+  ) async {
+    final ids = catalogSongIds.toSet().toList();
+    if (ids.isEmpty) return {};
+    final rows = await (_db.select(_db.songs)
+          ..where((s) =>
+              s.userId.equals(userId) &
+              s.deleted.equals(0) &
+              s.trashedAt.isNull() &
+              s.catalogSongId.isIn(ids))
+          ..orderBy([(s) => OrderingTerm.desc(s.createdAt)]))
+        .get();
+    // Newest first, so the oldest copy is the last write and wins.
+    return {for (final r in rows) r.catalogSongId!: r.id};
   }
 
   /// Duplicate an existing song with a new ID/title.
@@ -596,6 +622,7 @@ class SongRepository extends BaseSyncRepository<SongModel> {
       preview: row.preview,
       tags: row.tags,
       notes: row.notes,
+      catalogSongId: row.catalogSongId,
       hasChords: row.hasChords == 1,
       isFavorite: row.isFavorite == 1,
       updatedAt: row.updatedAt,
@@ -640,6 +667,7 @@ class SongRepository extends BaseSyncRepository<SongModel> {
       preview: Value(model.preview),
       tags: Value(model.tags),
       notes: Value(model.notes),
+      catalogSongId: Value(model.catalogSongId),
       hasChords: Value(model.hasChords ? 1 : 0),
       isFavorite: Value(model.isFavorite ? 1 : 0),
       updatedAt: Value(model.updatedAt),

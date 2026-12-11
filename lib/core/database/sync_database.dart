@@ -150,7 +150,7 @@ class SyncDatabase extends _$SyncDatabase {
   // the index to devices that already have the app.
   // v38 adds sync_song_folders (a song in several songbooks).
   // v39 adds sync_song_tags.weight, for ranked song search.
-  int get schemaVersion => 39;
+  int get schemaVersion => 40;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -813,6 +813,18 @@ class SyncDatabase extends _$SyncDatabase {
             // column applied those updates and had nowhere to keep the weight,
             // and its cursor has moved past them. Pull from the start once so
             // every link arrives with its weight (snapshots carry the column).
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(lastRemoteCursor: Value(null)),
+            );
+          }
+
+          if (from < 40) {
+            // v40: which catalog song a library song was copied from.
+            await _addColumn('songs', 'catalog_song_id', 'catalog_song_id TEXT');
+            // The column reaches devices inside song payloads. A build without
+            // it applied those songs and dropped the id, and its cursor has
+            // moved past them. Pull from the start once so every song arrives
+            // with it (snapshots carry the column).
             await (update(syncState)..where((s) => s.id.equals(1))).write(
               const SyncStateCompanion(lastRemoteCursor: Value(null)),
             );

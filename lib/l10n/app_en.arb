@@ -1406,5 +1406,33 @@
       }
     }
   },
-  "couldNotLoadYourData": "We couldn't load your data yet."
+  "couldNotLoadYourData": "We couldn't load your data yet.",
+  "songScopeMySongs": "My songs",
+  "songScopeCatalog": "Catalog",
+  "searchCatalogHint": "Search the song catalog...",
+  "catalogSearchPrompt": "Type at least two letters to search the song catalog.",
+  "couldNotSearchCatalog": "Couldn't search the song catalog. Check your connection and try again.",
+  "couldNotLoadCatalogSong": "Couldn't load this song. Check your connection and try again.",
+  "couldNotAddCatalogSong": "Couldn't add this song. Check your connection and try again.",
+  "addToMyLibrary": "Add to my library",
+  "inYourLibrary": "In your library",
+  "openSong": "Open song",
+  "songAddedToLibrary": "Added to your library",
+  "songAddedToSongbook": "Added to {songbook}",
+  "@songAddedToSongbook": {
+    "placeholders": {
+      "songbook": {
+        "type": "String"
+      }
+    }
+  },
+  "showMoreResults": "Show more",
+  "catalogSongSource": "Source: {source}",
+  "@catalogSongSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  }
 }
