@@ -20,12 +20,23 @@ class ApiInterceptor {
   final AuthService authService;
   final http.Client _inner;
 
+  /// This device's id, for a refresh whose caller did not pass one.
+  ///
+  /// The server files the new refresh token under the id the refresh carries.
+  /// Most callers had none to give, so most tokens were filed under no device
+  /// — and the server will only forgive a refresh token presented twice (a
+  /// response lost to a backgrounded app or a timeout) when it knows which
+  /// device the token belongs to. Without it, the retry counted as theft and
+  /// signed the user out on every device.
+  final String? Function()? deviceIdResolver;
+
   bool _isRefreshing = false;
   Completer<bool>? _refreshCompleter;
 
   ApiInterceptor({
     required this.config,
     required this.authService,
+    this.deviceIdResolver,
     http.Client? httpClient,
   }) : _inner = httpClient ?? http.Client();
 
@@ -82,7 +93,8 @@ class ApiInterceptor {
       }
 
       final body = <String, dynamic>{'refreshToken': refreshToken};
-      if (deviceId != null) body['deviceId'] = deviceId;
+      final device = deviceId ?? deviceIdResolver?.call();
+      if (device != null && device.isNotEmpty) body['deviceId'] = device;
 
       final response = await _inner
           .post(

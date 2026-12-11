@@ -1264,9 +1264,13 @@ final authServiceProvider = Provider<AuthService>((ref) {
 final apiInterceptorProvider = Provider<ApiInterceptor>((ref) {
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
+  final prefs = ref.watch(sharedPreferencesProvider);
   final interceptor = ApiInterceptor(
     config: config,
     authService: authService,
+    // Read at refresh time: on first launch the id is written after this
+    // provider is built.
+    deviceIdResolver: () => prefs.getString('sync_device_id'),
   );
   ref.onDispose(() => interceptor.dispose());
   return interceptor;

@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:drift/drift.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../database/services/note_block_fts_service.dart';
 import '../../database/sync_database.dart';
@@ -241,8 +242,11 @@ class SyncService {
       final deviceInfo = DeviceInfoPlugin();
 
       if (Platform.isAndroid) {
-        final androidInfo = await deviceInfo.androidInfo;
-        return 'android_${androidInfo.id}';
+        // Not androidInfo.id: that is the OS build ("BP2A.250605.031.A3"),
+        // shared by every phone on the same update, and the server keeps a
+        // device's sessions apart by this id. Ids already stored keep working;
+        // only new installs get one of these.
+        return 'device_${const Uuid().v4()}';
       } else if (Platform.isIOS) {
         final iosInfo = await deviceInfo.iosInfo;
         return 'ios_${iosInfo.identifierForVendor ?? _generateUuid()}';
