@@ -6,6 +6,7 @@ import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/providers/reading_preferences.dart';
 import '../../domain/models/bible_highlight_entity.dart';
 import '../../domain/models/bible_verse_entity.dart';
+import '../../domain/services/verse_spans.dart';
 import '../providers/bible_chapter_providers.dart';
 import '../../../../core/providers/motion_preferences.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -14,8 +15,8 @@ import '../../../../l10n/l10n.dart';
 /// Displays all verses of a Bible chapter in a scrollable list.
 ///
 /// Renders highlight backgrounds and supports long-press for highlight creation.
-/// In the compare view each verse also carries the other versions of it, one
-/// after another under the first.
+/// In the compare view it shows [passages] instead: verses read together, with
+/// every version's wording of them one after another.
 class ChapterVerseList extends StatefulWidget {
   final List<BibleVerseEntity> verses;
   final List<BibleHighlightEntity> highlights;
@@ -36,13 +37,12 @@ class ChapterVerseList extends StatefulWidget {
   /// Opens the notes carrying [tagId].
   final void Function(String tagId)? onTagTap;
 
-  /// Compare view: the name of the version [verses] is in, shown above its
-  /// text. Null in the single-version view, where the text stands alone.
-  final String? versionLabel;
+  /// Compare view: what to show in place of [verses], one row per passage.
+  /// [verses] still gives the book and chapter.
+  final List<ComparePassage>? passages;
 
-  /// Compare view: the other versions of each verse, by verse number, in the
-  /// order they are shown under [verses].
-  final Map<int, List<VerseVersionText>> otherVersions;
+  /// Compare view: a passage was tapped (or long-pressed).
+  final void Function(ComparePassage passage)? onPassageTap;
 
   const ChapterVerseList({
     super.key,
@@ -56,8 +56,8 @@ class ChapterVerseList extends StatefulWidget {
     this.bottomInset = 12,
     this.verseTags = const {},
     this.onTagTap,
-    this.versionLabel,
-    this.otherVersions = const {},
+    this.passages,
+    this.onPassageTap,
   });
 
   @override
@@ -89,8 +89,23 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
     }
   }
 
+  /// The rows to draw: [ChapterVerseList.passages], or each verse on its own.
+  List<ComparePassage> get _passages =>
+      widget.passages ??
+      [
+        for (final v in widget.verses)
+          ComparePassage([v.verse], [
+            PassageVersion(null, [VerseSpan(v.verse, v.verse, v.text)]),
+          ]),
+      ];
+
   void _scrollToAndFlash(int verseNumber) {
-    final key = _verseKeys[verseNumber];
+    // A row is keyed by its first verse; the verse may sit inside one.
+    final row = _passages
+        .where((p) => p.verses.contains(verseNumber))
+        .firstOrNull
+        ?.first;
+    final key = row == null ? null : _verseKeys[row];
     if (key?.currentContext != null) {
       Scrollable.ensureVisible(
         key!.currentContext!,
@@ -105,10 +120,12 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
     });
   }
 
-  /// Find the highlight covering a given verse number.
-  BibleHighlightEntity? _findHighlight(int verseNumber) {
-    for (final h in widget.highlights) {
-      if (h.coversVerse(verseNumber)) return h;
+  /// The highlight covering any of [verses], the earliest verse first.
+  BibleHighlightEntity? _findHighlight(List<int> verses) {
+    for (final v in verses) {
+      for (final h in widget.highlights) {
+        if (h.coversVerse(v)) return h;
+      }
     }
     return null;
   }
@@ -117,7 +134,8 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    if (widget.verses.isEmpty) {
+    final passages = _passages;
+    if (passages.isEmpty) {
       return Center(
         child: Text(
           l10n(context).noVersesAvailable,
@@ -129,51 +147,55 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
     return ListView.builder(
       controller: widget.scrollController,
       padding: EdgeInsets.fromLTRB(16, 12, 16, widget.bottomInset),
-      itemCount: widget.verses.length,
+      itemCount: passages.length,
       itemBuilder: (context, index) {
-        final verse = widget.verses[index];
-        final highlight = _findHighlight(verse.verse);
-        final isFlashing = _flashingVerse == verse.verse;
+        final passage = passages[index];
+        final first = widget.verses.firstOrNull;
 
         // Ensure a key exists for scroll-to support
-        _verseKeys.putIfAbsent(verse.verse, () => GlobalKey());
+        _verseKeys.putIfAbsent(passage.first, () => GlobalKey());
+
+        // In the plain list a row is one verse and the verse callbacks apply;
+        // in the compare view a row is a passage.
+        VoidCallback? tap(void Function(BibleVerseEntity)? onVerse) {
+          if (widget.passages != null) {
+            final onPassage = widget.onPassageTap;
+            return onPassage == null ? null : () => onPassage(passage);
+          }
+          final verse = widget.verses
+              .where((v) => v.verse == passage.first)
+              .firstOrNull;
+          return onVerse == null || verse == null
+              ? null
+              : () => onVerse(verse);
+        }
 
         return _VerseRow(
-          key: _verseKeys[verse.verse],
-          verse: verse,
-          highlight: highlight,
-          isFlashing: isFlashing,
-          isSelected: widget.selected.contains(verse.verse),
-          tagIds: widget.verseTags[verse.verse] ?? const {},
-          versionLabel: widget.versionLabel,
-          others: widget.otherVersions[verse.verse] ?? const [],
+          key: _verseKeys[passage.first],
+          bookId: first?.bookId,
+          chapter: first?.chapter,
+          passage: passage,
+          highlight: _findHighlight(passage.verses),
+          isFlashing: passage.verses.contains(_flashingVerse),
+          isSelected: passage.verses.any(widget.selected.contains),
+          tagIds: {
+            for (final v in passage.verses) ...?widget.verseTags[v],
+          },
           onTagTap: widget.onTagTap,
-          onTap: widget.onVerseTap != null
-              ? () => widget.onVerseTap!(verse)
-              : null,
-          onLongPress: widget.onVerseLongPress != null
-              ? () => widget.onVerseLongPress!(verse)
-              : null,
+          onTap: tap(widget.onVerseTap),
+          onLongPress: tap(widget.onVerseLongPress),
         );
       },
     );
   }
 }
 
-/// One version's wording of a verse, for the compare view. [text] is null where
-/// that version has no such verse.
-class VerseVersionText {
-  final String label;
-  final String? text;
-
-  const VerseVersionText(this.label, this.text);
-}
-
-/// A single verse row with optional highlight background.
+/// A verse row — or, comparing, a passage row — with optional highlight
+/// background.
 class _VerseRow extends ConsumerWidget {
-  final BibleVerseEntity verse;
-  final String? versionLabel;
-  final List<VerseVersionText> others;
+  final int? bookId;
+  final int? chapter;
+  final ComparePassage passage;
   final Set<String> tagIds;
   final void Function(String tagId)? onTagTap;
   final BibleHighlightEntity? highlight;
@@ -184,9 +206,9 @@ class _VerseRow extends ConsumerWidget {
 
   const _VerseRow({
     super.key,
-    required this.verse,
-    this.versionLabel,
-    this.others = const [],
+    required this.bookId,
+    required this.chapter,
+    required this.passage,
     this.highlight,
     this.isFlashing = false,
     this.isSelected = false,
@@ -265,13 +287,17 @@ class _VerseRow extends ConsumerWidget {
     );
   }
 
-  /// A version's name (when comparing) and its wording of this verse.
+  /// A version's name (when comparing) and its wording of the passage.
+  ///
+  /// A passage of several verses numbers each row inline — "1–2" where the
+  /// version runs them together — since one number in the gutter cannot say
+  /// where each verse begins.
   Widget _versionBlock(
     BuildContext context,
-    double bodySize, {
-    required String? label,
-    required String? text,
-  }) {
+    double bodySize,
+    double numberSize,
+    PassageVersion version,
+  ) {
     final theme = Theme.of(context);
     // A highlight paints a light pastel behind the verse in both themes, so the
     // text must go dark when one is present. Following colorScheme.onSurface
@@ -287,7 +313,7 @@ class _VerseRow extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (label != null)
+        if (version.label case final label?)
           Padding(
             padding: const EdgeInsets.only(top: 2, bottom: 1),
             child: Text(
@@ -300,15 +326,40 @@ class _VerseRow extends ConsumerWidget {
               ),
             ),
           ),
-        Text(
-          text ?? l10n(context).bibleVersionNotAvailable,
-          style: TextStyle(
-            fontSize: bodySize,
-            height: 1.6,
-            fontStyle: text == null ? FontStyle.italic : FontStyle.normal,
-            color: text == null ? muted : ink,
+        if (version.spans.isEmpty)
+          Text(
+            l10n(context).bibleVersionNotAvailable,
+            style: TextStyle(
+              fontSize: bodySize,
+              height: 1.6,
+              fontStyle: FontStyle.italic,
+              color: muted,
+            ),
+          )
+        else if (passage.verses.length == 1)
+          Text(
+            version.spans.single.text,
+            style: TextStyle(fontSize: bodySize, height: 1.6, color: ink),
+          )
+        else
+          Text.rich(
+            TextSpan(children: [
+              for (final (i, span) in version.spans.indexed) ...[
+                TextSpan(
+                  text: '${i == 0 ? '' : ' '}${span.label} ',
+                  style: TextStyle(
+                    fontSize: numberSize,
+                    fontWeight: FontWeight.w600,
+                    color: highlight != null
+                        ? AppTheme.onHighlight
+                        : theme.colorScheme.primary,
+                  ),
+                ),
+                TextSpan(text: span.text),
+              ],
+            ]),
+            style: TextStyle(fontSize: bodySize, height: 1.6, color: ink),
           ),
-        ),
       ],
     );
   }
@@ -318,12 +369,16 @@ class _VerseRow extends ConsumerWidget {
     final theme = Theme.of(context);
     final bodySize = ref.watch(readingFontSizeProvider);
     final numberSize = ref.watch(verseNumberFontSizeProvider);
-    final hasVerseNote = ref
+    final noted = bookId == null || chapter == null
+        ? null
+        : ref
             .watch(chapterNotedVersesProvider(
-                (bookId: verse.bookId, chapter: verse.chapter)))
-            .valueOrNull
-            ?.contains(verse.verse) ??
-        false;
+                (bookId: bookId!, chapter: chapter!)))
+            .valueOrNull;
+    final hasVerseNote = noted != null && passage.verses.any(noted.contains);
+    // One verse keeps its number in the gutter; a passage numbers its verses
+    // inline, in every version.
+    final single = passage.verses.length == 1;
 
     Color? bgColor;
     if (highlight != null) {
@@ -362,7 +417,7 @@ class _VerseRow extends ConsumerWidget {
               // at the largest reading size overflows a fixed gutter.
               width: numberSize * 2.2,
               child: Text(
-                '${verse.verse}',
+                single ? '${passage.first}' : '',
                 style: TextStyle(
                   fontSize: numberSize,
                   fontWeight: FontWeight.w600,
@@ -384,15 +439,11 @@ class _VerseRow extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // The verse in each version being compared, one after another;
-                  // just the one text when not comparing.
-                  _versionBlock(context, bodySize,
-                      label: others.isEmpty ? null : versionLabel,
-                      text: verse.text),
-                  for (final other in others) ...[
-                    const SizedBox(height: 10),
-                    _versionBlock(context, bodySize,
-                        label: other.label, text: other.text),
+                  // The passage in each version being compared, one after
+                  // another; just the one text when not comparing.
+                  for (final (i, version) in passage.versions.indexed) ...[
+                    if (i > 0) const SizedBox(height: 10),
+                    _versionBlock(context, bodySize, numberSize, version),
                   ],
                   _buildTags(context, ref),
                 ],

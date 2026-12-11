@@ -7,12 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:notify/core/sync/models/promise_model.dart';
 import 'package:notify/core/sync/models/tag_model.dart';
+import 'package:notify/core/sync/repositories/promise_repository.dart';
 import 'package:notify/core/sync/providers/sync_providers.dart';
 import 'package:notify/core/theme/app_theme.dart';
 import 'package:notify/features/bible/data/bible_repository.dart';
 import 'package:notify/features/bible/domain/models/bible_book_entity.dart';
 import 'package:notify/features/bible/domain/models/bible_verse_entity.dart';
+import 'package:notify/features/bible/domain/services/verse_spans.dart';
 import 'package:notify/features/bible/presentation/providers/bible_chapter_providers.dart';
 import 'package:notify/features/bible/presentation/providers/bible_providers.dart';
 import 'package:notify/features/bible/presentation/providers/verse_tag_providers.dart';
@@ -29,6 +32,28 @@ class _FakeRepo implements BibleRepository {
         testament: 1,
         sortOrder: 1,
       );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// Keeps what "Save as promise" would have saved.
+class _FakePromises implements PromiseRepository {
+  final saved = <(String, String)>[];
+
+  @override
+  Future<PromiseModel> createPromise({
+    required String userId,
+    required String reference,
+    required String content,
+    String? preview,
+    String notes = '',
+    String? category,
+    bool isFavorite = false,
+  }) async {
+    saved.add((reference, content));
+    throw UnimplementedError('only the arguments are wanted');
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -59,6 +84,9 @@ Future<void> _pump(
   double textScale = 1.0,
   Map<int, Set<String>> verseTags = const {},
   List<TagModel> tags = const [],
+  List<BibleVerseEntity> Function(String version) versesFor = _versesFor,
+  Map<String, VerseKeying> keying = const {},
+  PromiseRepository? promises,
 }) async {
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3.0;
@@ -71,7 +99,11 @@ Future<void> _pump(
       sharedPreferencesProvider.overrideWithValue(prefs),
       bibleRepositoryProvider.overrideWithValue(_FakeRepo()),
       bibleTranslationsProvider.overrideWithValue(translations),
-      bibleVersesProvider.overrideWith((ref, p) => _versesFor(p.translation)),
+      bibleVersesProvider.overrideWith((ref, p) => versesFor(p.translation)),
+      if (promises != null)
+        promiseRepositoryProvider.overrideWithValue(promises),
+      bibleVerseKeyingProvider.overrideWith(
+          (ref, code) => keying[code] ?? VerseKeying.single),
       bibleChaptersProvider.overrideWith((ref, p) => [1, 2, 3]),
       bibleBooksProvider.overrideWithValue([]),
       chapterHighlightsProvider.overrideWith((ref, p) => Stream.value([])),
@@ -108,6 +140,26 @@ double _top(WidgetTester tester, String text) =>
 
 /// The one-version page sets all verses in a single paragraph of rich text.
 Finder _single(String text) => find.textContaining(text, findRichText: true);
+
+/// Four verses in KJV and NIV, one row each. The Message files 1–2 under 2
+/// and 3–4 under 4, the way its file does (John 1:1–2 is its row 2).
+List<BibleVerseEntity> _passageVersesFor(String version) => switch (version) {
+      'KJV' || 'NIV' => [
+          for (var n = 1; n <= 4; n++) _v(version, n, 'Verse $n ($version)'),
+        ],
+      'MSG' => [
+          _v('MSG', 2, 'One and two (MSG)'),
+          _v('MSG', 4, 'Three and four (MSG)'),
+        ],
+      _ => const [],
+    };
+
+/// Text inside a passage, which sets its verses as one paragraph.
+Finder _inPassage(String text) =>
+    find.textContaining(text, findRichText: true);
+
+double _richTop(WidgetTester tester, String text) =>
+    tester.getTopLeft(_inPassage(text).first).dy;
 
 Finder _chip(String code) => find.descendant(
     of: find.byType(SelectableChip), matching: find.text(code));
@@ -287,5 +339,151 @@ void main() {
 
     expect(find.text('faith'), findsOneWidget,
         reason: 'three versions of verse 1, one set of tags');
+  });
+
+  group('passages', () {
+    Future<void> pumpPassages(WidgetTester tester,
+            {List<String> translations = const ['KJV', 'NIV']}) =>
+        _pump(tester,
+            translations: translations,
+            versesFor: _passageVersesFor,
+            keying: const {'MSG': VerseKeying.last});
+
+    testWidgets('unselected verses are compared one by one', (tester) async {
+      await pumpPassages(tester);
+      await _menu(tester, 'Compare versions');
+
+      expect(_top(tester, 'Verse 1 (NIV)'), lessThan(_top(tester, 'Verse 2 (KJV)')),
+          reason: 'verse 1 in both versions, then verse 2');
+    });
+
+    testWidgets('selected verses are read, and compared, as one passage',
+        (tester) async {
+      await pumpPassages(tester);
+      await _menu(tester, 'Compare versions');
+
+      await tester.tap(find.text('Verse 2 (KJV)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verse 3 (KJV)'));
+      await tester.pumpAndSettle();
+
+      // KJV 2–3 together, then NIV 2–3, and only then verse 4.
+      expect(_richTop(tester, 'Verse 3 (KJV)'),
+          _richTop(tester, 'Verse 2 (KJV)'),
+          reason: 'one paragraph');
+      expect(_richTop(tester, 'Verse 2 (NIV)'),
+          greaterThan(_richTop(tester, 'Verse 3 (KJV)')));
+      expect(_richTop(tester, 'Verse 4 (KJV)'),
+          greaterThan(_richTop(tester, 'Verse 3 (NIV)')));
+      // Each verse is numbered inside the passage.
+      expect(_inPassage('2 Verse 2 (KJV) 3 Verse 3 (KJV)'), findsOneWidget);
+      expect(find.text('Genesis 1:2–3'), findsOneWidget);
+    });
+
+    testWidgets('a selection with a gap is still one passage', (tester) async {
+      await pumpPassages(tester);
+      await _menu(tester, 'Compare versions');
+
+      await tester.tap(find.text('Verse 1 (KJV)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verse 3 (KJV)'));
+      await tester.pumpAndSettle();
+
+      expect(_inPassage('1 Verse 1 (KJV) 3 Verse 3 (KJV)'), findsOneWidget);
+      expect(_richTop(tester, 'Verse 1 (NIV)'),
+          greaterThan(_richTop(tester, 'Verse 3 (KJV)')));
+      // Verse 2, not selected, follows on its own.
+      expect(_top(tester, 'Verse 2 (KJV)'),
+          greaterThan(_richTop(tester, 'Verse 3 (NIV)')));
+    });
+
+    testWidgets('tapping a selected passage clears all of it', (tester) async {
+      await pumpPassages(tester);
+      await _menu(tester, 'Compare versions');
+
+      await tester.tap(find.text('Verse 2 (KJV)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verse 3 (KJV)'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inPassage('Verse 2 (KJV)').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Genesis 1:2–3'), findsNothing);
+      expect(_top(tester, 'Verse 2 (NIV)'),
+          lessThan(_top(tester, 'Verse 3 (KJV)')),
+          reason: 'back to one verse at a time');
+    });
+
+    testWidgets(
+        'a version that runs verses together keeps them, and the others, whole',
+        (tester) async {
+      await pumpPassages(tester, translations: const ['KJV', 'MSG']);
+      await _menu(tester, 'Compare versions');
+
+      // The Message's 1–2 shows once, under KJV's 1 and 2 read together.
+      expect(_inPassage('1 Verse 1 (KJV) 2 Verse 2 (KJV)'), findsOneWidget);
+      expect(_inPassage('1–2 One and two (MSG)'), findsOneWidget);
+      expect(_inPassage('3–4 Three and four (MSG)'), findsOneWidget);
+      expect(_richTop(tester, 'One and two (MSG)'),
+          greaterThan(_richTop(tester, 'Verse 2 (KJV)')));
+      expect(find.text('Not available in this version'), findsNothing);
+    });
+
+    testWidgets('with The Message first, every KJV verse still shows',
+        (tester) async {
+      await pumpPassages(tester, translations: const ['KJV', 'MSG']);
+      await _menu(tester, 'Compare versions');
+      // Put KJV after The Message.
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+
+      for (var n = 1; n <= 4; n++) {
+        expect(_inPassage('Verse $n (KJV)'), findsOneWidget);
+      }
+      expect(_richTop(tester, 'Verse 1 (KJV)'),
+          greaterThan(_richTop(tester, 'One and two (MSG)')));
+    });
+
+    testWidgets('tapping a merged passage selects all of its verses',
+        (tester) async {
+      await pumpPassages(tester, translations: const ['KJV', 'MSG']);
+      await _menu(tester, 'Compare versions');
+
+      await tester.tap(_inPassage('One and two (MSG)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Genesis 1:1–2'), findsOneWidget);
+    });
+  
+    testWidgets('a promise from a merged passage keeps its whole text',
+        (tester) async {
+      final promises = _FakePromises();
+      await _pump(tester,
+          translations: const ['KJV', 'MSG'],
+          versesFor: _passageVersesFor,
+          keying: const {'MSG': VerseKeying.last},
+          promises: promises);
+      await _menu(tester, 'Compare versions');
+      // Verse 3 alone is selected while KJV is the only version...
+      await tester.tap(_chip('MSG'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Verse 3 (KJV)'));
+      await tester.pumpAndSettle();
+      // ...then The Message comes back, first, running 3 and 4 together.
+      await tester.tap(_chip('MSG'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save as promise'));
+      await tester.pumpAndSettle();
+
+      // Its row is numbered 4, outside the selection, and must not be lost.
+      expect(promises.saved, [('Genesis 1:3', 'Three and four (MSG)')]);
+    });
   });
 }

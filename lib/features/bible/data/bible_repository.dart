@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../domain/models/bible_book_entity.dart';
 import '../domain/models/bible_verse_entity.dart';
+import '../domain/services/verse_spans.dart';
 import 'bible_database_service.dart';
 
 /// Read-only repository for querying the Bible SQLite database.
@@ -305,6 +306,42 @@ class BibleRepository {
   // ---------------------------------------------------------------------------
   // Translation queries
   // ---------------------------------------------------------------------------
+
+  /// How [translation]'s file is shaped: rows, chapters, chapters that start
+  /// after verse 1, and numbers missing inside chapters. Tells a version that
+  /// merges verses from one that does not; see `classifyKeying`.
+  ///
+  /// One pass over the version's rows, along the unique index. Null when the
+  /// database is closed or the read fails.
+  VerseKeyingStats? getKeyingStats(String translation) {
+    if (!_dbService.isOpen) return null;
+    try {
+      final row = _db.select(
+        '''
+        SELECT COALESCE(SUM(n), 0) AS rows,
+               COUNT(*) AS chapters,
+               COALESCE(SUM(mn > 1), 0) AS starting_late,
+               COALESCE(SUM(mx - mn + 1 - n), 0) AS missing_inside
+        FROM (
+          SELECT MIN(verse) AS mn, MAX(verse) AS mx, COUNT(*) AS n
+          FROM bible_verses
+          WHERE translation = ?
+          GROUP BY book_id, chapter
+        )
+        ''',
+        [translation],
+      ).first;
+      return VerseKeyingStats(
+        rows: row['rows'] as int,
+        chapters: row['chapters'] as int,
+        chaptersStartingLate: row['starting_late'] as int,
+        missingInside: row['missing_inside'] as int,
+      );
+    } on SqliteException catch (e) {
+      debugPrint('BibleRepository.getKeyingStats() failed: $e');
+      return null;
+    }
+  }
 
   /// List distinct translations available in the database.
   ///

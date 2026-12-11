@@ -11,6 +11,7 @@ import '../../domain/models/bible_book_entity.dart';
 import '../../domain/models/bible_verse_entity.dart';
 import '../../domain/models/bible_version_info.dart';
 import '../../domain/services/verse_lookup_service.dart';
+import '../../domain/services/verse_spans.dart';
 
 // =============================================================================
 // Core service providers
@@ -99,6 +100,19 @@ final bibleVersesProvider = Provider.family<List<BibleVerseEntity>,
     chapter: params.chapter,
     translation: params.translation,
   );
+});
+
+/// Where [translation] files the passages it runs together: under their first
+/// verse, their last, or nowhere because it merges none. Read once per version
+/// from the shape of its file; [VerseKeying.single] when that cannot be read.
+final bibleVerseKeyingProvider =
+    Provider.family<VerseKeying, String>((ref, translation) {
+  final repo = ref.watch(bibleRepositoryProvider);
+  if (!ref.watch(bibleDatabaseServiceProvider).isOpen) {
+    return VerseKeying.single;
+  }
+  final stats = repo.getKeyingStats(translation);
+  return stats == null ? VerseKeying.single : classifyKeying(stats);
 });
 
 /// Available translations in the database.
