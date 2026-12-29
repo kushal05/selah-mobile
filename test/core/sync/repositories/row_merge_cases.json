@@ -1,0 +1,248 @@
+[
+ {
+  "name": "different fields are both kept",
+  "a": {
+   "version": 2,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5,\"position\":1}",
+   "name": "Hope",
+   "position": 0
+  },
+  "b": {
+   "version": 2,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":1,\"position\":6}",
+   "name": "Peace",
+   "position": 4
+  },
+  "want": {
+   "name": "Hope",
+   "position": 4,
+   "deleted": 0,
+   "times": {
+    "name": 5,
+    "position": 6
+   }
+  }
+ },
+ {
+  "name": "the later value wins whatever the version",
+  "a": {
+   "version": 9,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5}",
+   "name": "Old"
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":6}",
+   "name": "New"
+  },
+  "want": {
+   "name": "New",
+   "deleted": 0,
+   "times": {
+    "name": 6
+   }
+  }
+ },
+ {
+  "name": "clearing a field counts as a value",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":5}",
+   "completedAt": 7
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":6}",
+   "completedAt": null
+  },
+  "want": {
+   "completedAt": null,
+   "deleted": 0,
+   "times": {
+    "completedAt": 6
+   }
+  }
+ },
+ {
+  "name": "a delete beats a later edit",
+  "a": {
+   "version": 2,
+   "createdAt": 10,
+   "deleted": 1,
+   "fieldUpdatedAt": "{\"deleted\":3,\"name\":1}",
+   "name": "A"
+  },
+  "b": {
+   "version": 8,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":9}",
+   "name": "B"
+  },
+  "want": {
+   "name": "B",
+   "deleted": 1,
+   "times": {
+    "name": 9,
+    "deleted": 3
+   }
+  }
+ },
+ {
+  "name": "tie: text by code point, not UTF-16",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5}",
+   "name": "\uff5e"
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5}",
+   "name": "\ud83d\ude00"
+  },
+  "want": {
+   "name": "\ud83d\ude00",
+   "deleted": 0,
+   "times": {
+    "name": 5
+   }
+  }
+ },
+ {
+  "name": "tie: longer text over its prefix",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5}",
+   "name": "Hope"
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":5}",
+   "name": "Hopes"
+  },
+  "want": {
+   "name": "Hopes",
+   "deleted": 0,
+   "times": {
+    "name": 5
+   }
+  }
+ },
+ {
+  "name": "tie: the larger number",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":5}",
+   "completedAt": 9
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":5}",
+   "completedAt": 10
+  },
+  "want": {
+   "completedAt": 10,
+   "deleted": 0,
+   "times": {
+    "completedAt": 5
+   }
+  }
+ },
+ {
+  "name": "tie: a value over none",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":5}",
+   "completedAt": null
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"completedAt\":5}",
+   "completedAt": 10
+  },
+  "want": {
+   "completedAt": 10,
+   "deleted": 0,
+   "times": {
+    "completedAt": 5
+   }
+  }
+ },
+ {
+  "name": "a field with no time loses to one with",
+  "a": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{}",
+   "name": "Z"
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":1}",
+   "name": "A"
+  },
+  "want": {
+   "name": "A",
+   "deleted": 0,
+   "times": {
+    "name": 1
+   }
+  }
+ },
+ {
+  "name": "the earlier creation is kept",
+  "a": {
+   "version": 1,
+   "createdAt": 20,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":1}",
+   "name": "A"
+  },
+  "b": {
+   "version": 1,
+   "createdAt": 10,
+   "deleted": 0,
+   "fieldUpdatedAt": "{\"name\":1}",
+   "name": "A"
+  },
+  "want": {
+   "name": "A",
+   "createdAt": 10,
+   "deleted": 0,
+   "times": {
+    "name": 1
+   }
+  }
+ }
+]

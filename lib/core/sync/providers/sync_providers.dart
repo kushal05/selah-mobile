@@ -12,6 +12,7 @@ import '../../config/remote/remote_config_keys.dart';
 import '../../config/remote/remote_config_providers.dart';
 import '../config/sync_config.dart';
 import '../engine/sync_state_machine.dart';
+import '../models/stalled_change.dart';
 import '../models/folder_model.dart';
 import '../models/note_model.dart';
 import '../models/prayer_model.dart';
@@ -36,9 +37,11 @@ import '../repositories/folder_repository.dart';
 import '../repositories/note_repository.dart';
 import '../repositories/note_block_repository.dart';
 import '../repositories/prayer_repository.dart';
+import '../repositories/local_share_code_repository.dart';
 import '../repositories/promise_repository.dart';
 import '../repositories/person_repository.dart';
 import '../repositories/song_repository.dart';
+import '../repositories/song_folder_repository.dart';
 import '../repositories/prayer_log_repository.dart';
 import '../repositories/prayer_update_repository.dart';
 import '../models/prayer_update_model.dart';
@@ -56,6 +59,7 @@ import '../services/api_interceptor.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
 import '../services/group_join_service.dart';
+import '../services/catalog_api_service.dart';
 import '../services/public_share_api_service.dart';
 import '../services/user_search_service.dart';
 import '../models/preacher_model.dart';
@@ -173,6 +177,106 @@ final personRepositoryProvider = Provider<PersonRepository>((ref) {
   final deviceId = ref.watch(deviceIdProvider);
   return PersonRepository(database, deviceId);
 });
+
+// ==================== ENTITY COUNT PROVIDERS ====================
+
+// Counts for the dashboard tiles. These run a COUNT(*) rather than watching
+// the full entity list and taking `.length`: the list watches decode every row
+// into a model on every change, so a tile showing one number was paying for
+// the user's whole corpus each time anything in it moved.
+
+/// Number of notes the current user has.
+final noteCountProvider = StreamProvider<int>((ref) {
+  final repository = ref.watch(noteRepositoryProvider);
+  final userId = ref.watch(currentUserIdProvider);
+  return repository.watchNoteCount(userId);
+});
+
+/// Number of prayers currently active for the user.
+final activePrayerCountProvider = StreamProvider<int>((ref) {
+  final repository = ref.watch(prayerRepositoryProvider);
+  final userId = ref.watch(currentUserIdProvider);
+  return repository.watchActivePrayerCount(userId);
+});
+
+/// How many local changes have not reached the server.
+///
+/// Read before anything destructive — signing out wipes the local database,
+/// oplog included — so the user can be told what is at stake rather than
+/// finding out afterwards.
+final pendingChangeCountProvider = FutureProvider<int>((ref) async {
+  final db = ref.watch(syncDatabaseProvider);
+  return db.getPendingOpsCount();
+});
+
+// ==================== STALLED CHANGES ====================
+
+/// Everything sync has given up on, in both directions.
+///
+/// Empty in normal operation. A non-empty list means a change is not where the
+/// user thinks it is — either something they did that the server refused, or
+/// something from another device this one could not apply — and it is the only
+/// place either becomes visible.
+final stalledChangesProvider = FutureProvider<List<StalledChange>>((ref) async {
+  final db = ref.watch(syncDatabaseProvider);
+
+  final outgoing = await db.getQuarantinedOps();
+  final incoming = await db.getDeadLetteredOps();
+
+  final changes = <StalledChange>[
+    for (final op in outgoing)
+      StalledChange(
+        direction: StalledDirection.outgoing,
+        entityType: op.entityType,
+        entityId: op.entityId,
+        reason: op.failedReason ?? 'Unknown',
+        attempts: op.pushAttempts,
+        lastAttemptAt: op.failedAt ?? 0,
+      ),
+    for (final op in incoming)
+      StalledChange(
+        direction: StalledDirection.incoming,
+        entityType: op.entityType,
+        entityId: op.entityId,
+        reason: op.lastError,
+        attempts: op.attempts,
+        lastAttemptAt: op.lastAttemptAt,
+      ),
+  ];
+  changes.sort((a, b) => b.lastAttemptAt.compareTo(a.lastAttemptAt));
+
+  return changes;
+});
+
+/// Clears both directions' give-up flags and syncs again.
+///
+/// Outbound operations simply return to the queue. Inbound ones need more than
+/// that: the cursor advanced past them when they were set aside, so the server
+/// will not resend them unless the cursor is reset — which is why this runs a
+/// full re-check rather than an ordinary sync when there is anything inbound.
+Future<void> retryStalledChanges(WidgetRef ref) async {
+  final db = ref.read(syncDatabaseProvider);
+
+  final outgoing = await db.getQuarantinedOps();
+  final incoming = await db.getDeadLetteredOps();
+
+  for (final op in outgoing) {
+    await db.requeueFailedOp(op.opId);
+  }
+  if (incoming.isNotEmpty) {
+    await db.clearAllDeadLetters();
+  }
+
+  final service = ref.read(syncServiceProvider).valueOrNull;
+  if (service == null) return;
+
+  if (incoming.isNotEmpty) {
+    await service.resetAndSync();
+  } else {
+    await service.syncNow();
+  }
+  ref.invalidate(stalledChangesProvider);
+}
 
 // ==================== FOLDERS PROVIDERS ====================
 
@@ -308,11 +412,15 @@ final promiseByIdProvider = FutureProvider.family<PromiseModel?, String>((ref, p
   return repository.getPromiseById(promiseId);
 });
 
-/// Provider for promise count
-final promiseCountProvider = FutureProvider<int>((ref) async {
+/// Number of promises the current user has.
+///
+/// A COUNT(*) watch rather than the previous one-shot read, so the dashboard
+/// tile updates when sync brings a promise in instead of going stale until
+/// something else invalidated it.
+final promiseCountProvider = StreamProvider<int>((ref) {
   final repository = ref.watch(promiseRepositoryProvider);
   final userId = ref.watch(currentUserIdProvider);
-  return repository.getPromiseCount(userId);
+  return repository.watchPromiseCount(userId);
 });
 
 // ==================== PEOPLE PROVIDERS ====================
@@ -344,11 +452,11 @@ final uniqueRelationsProvider = FutureProvider<List<String>>((ref) async {
   return repository.getUniqueRelations(userId);
 });
 
-/// Provider for person count
-final personCountProvider = FutureProvider<int>((ref) async {
+/// Number of people the current user has. See [promiseCountProvider].
+final personCountProvider = StreamProvider<int>((ref) {
   final repository = ref.watch(personRepositoryProvider);
   final userId = ref.watch(currentUserIdProvider);
-  return repository.getPersonCount(userId);
+  return repository.watchPersonCount(userId);
 });
 
 // ==================== SONGS PROVIDERS ====================
@@ -433,6 +541,40 @@ final tagsForSongStreamProvider = StreamProvider.family<List<String>, String>((r
   return repository.watchTagIdsForSong(songId);
 });
 
+// ==================== SONG FOLDER PROVIDERS ====================
+
+/// Provider for the song-folder (songbook membership) repository
+final songFolderRepositoryProvider = Provider<SongFolderRepository>((ref) {
+  final database = ref.watch(syncDatabaseProvider);
+  final deviceId = ref.watch(deviceIdProvider);
+  return SongFolderRepository(database, deviceId);
+});
+
+/// A song's songbooks, primary first. Includes `folderId`, so it is the one
+/// place to ask "which songbooks is this song in".
+final songbooksForSongStreamProvider =
+    StreamProvider.autoDispose.family<List<Songbook>, String>((ref, songId) {
+  final repository = ref.watch(songFolderRepositoryProvider);
+  return repository.watchSongbooksForSong(songId);
+});
+
+/// Live songbook links for the current user, song ID -> folder IDs. Does not
+/// include each song's `folderId`; use [songInFolder] to test membership.
+final songFolderLinksStreamProvider =
+    StreamProvider<Map<String, Set<String>>>((ref) {
+  final repository = ref.watch(songFolderRepositoryProvider);
+  final userId = ref.watch(currentUserIdProvider);
+  return repository.watchLinksBySong(userId);
+});
+
+/// Whether [song] is in songbook [folderId], by its primary folder or a link.
+bool songInFolder(
+  SongModel song,
+  String folderId,
+  Map<String, Set<String>> links,
+) =>
+    song.folderId == folderId || (links[song.id]?.contains(folderId) ?? false);
+
 // ==================== PREACHER PROVIDERS ====================
 
 /// Provider for the preacher repository
@@ -513,6 +655,12 @@ final todaysPrayerLogsProvider = StreamProvider<List<PrayerLogModel>>((ref) {
   final userId = ref.watch(currentUserIdProvider);
   final today = _todaySessionDate();
   return repository.watchLogsBySessionDate(today, userId);
+});
+
+/// A prayer's log count and last-logged time, for its Activity section.
+final prayerLogSummaryProvider = StreamProvider.autoDispose
+    .family<({int count, int? lastLoggedAt}), String>((ref, prayerId) {
+  return ref.watch(prayerLogRepositoryProvider).watchLogSummary(prayerId);
 });
 
 /// Future provider for today's log count
@@ -815,6 +963,7 @@ final profileCompleteProvider = StateProvider<bool?>((ref) => null);
 /// Auto-updates profileCompleteProvider when the profile stream emits.
 final profileCompletenessWatcherProvider = Provider<void>((ref) {
   final profileAsync = ref.watch(currentUserProfileProvider);
+  if (ref.watch(accountProvider) == null) return;
   profileAsync.whenData((profile) {
     final isComplete = profile != null &&
         profile.username.trim().isNotEmpty &&
@@ -832,12 +981,40 @@ final profileCompletenessWatcherProvider = Provider<void>((ref) {
 
 /// Stores the intended deep link destination when the user is not authenticated.
 /// After login + profile completion, the router reads this and navigates there.
-final pendingDeepLinkProvider = StateProvider<String?>((ref) => null);
+///
+/// A plain holder, not provider state: the router also asks where to go while
+/// widgets are being built, when provider state must not change.
+final pendingDeepLinkProvider = Provider((ref) => PendingDeepLink());
+
+class PendingDeepLink {
+  String? _path;
+  String? _leftBy;
+
+  /// [leftBy] is the user who had [path] open when their session ended: it is
+  /// theirs, and nobody else is taken there. A link is for whoever signs in.
+  void save(String path, {String? leftBy}) {
+    _path = path;
+    _leftBy = leftBy;
+  }
+
+  bool isFor(String? userId) =>
+      _path != null && (_leftBy == null || _leftBy == userId);
+
+  /// Where to take [userId], if anywhere. Nothing waits after this.
+  String? take(String? userId) {
+    final path = isFor(userId) ? _path : null;
+    clear();
+    return path;
+  }
+
+  void clear() => _path = _leftBy = null;
+}
 
 // ==================== SOCIAL API SERVICE PROVIDERS ====================
 
 /// Provider for friends API service (profiles, friendships, friend requests, blocked users)
 final friendsApiServiceProvider = Provider<FriendsApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -846,6 +1023,7 @@ final friendsApiServiceProvider = Provider<FriendsApiService>((ref) {
 
 /// Provider for groups API service (groups, members, pending members)
 final groupsApiServiceProvider = Provider<GroupsApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -854,6 +1032,7 @@ final groupsApiServiceProvider = Provider<GroupsApiService>((ref) {
 
 /// Provider for group content API service (prayers, announcements)
 final groupContentApiServiceProvider = Provider<GroupContentApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -862,6 +1041,7 @@ final groupContentApiServiceProvider = Provider<GroupContentApiService>((ref) {
 
 /// Provider for shared prayer API service (sharing, collaborators)
 final sharedPrayerApiServiceProvider = Provider<SharedPrayerApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -884,6 +1064,14 @@ final groupJoinServiceProvider = Provider<GroupJoinService>((ref) {
   return GroupJoinService(config: config, authService: authService, interceptor: interceptor);
 });
 
+/// Provider for the hosted song catalog (online-only search + fetch)
+final catalogApiServiceProvider = Provider<CatalogApiService>((ref) {
+  final config = ref.watch(syncConfigProvider);
+  final authService = ref.watch(authServiceProvider);
+  final interceptor = ref.watch(apiInterceptorProvider);
+  return CatalogApiService(config: config, authService: authService, interceptor: interceptor);
+});
+
 /// Provider for public-link share tokens (create/list/revoke + resolve)
 final publicShareApiServiceProvider = Provider<PublicShareApiService>((ref) {
   final config = ref.watch(syncConfigProvider);
@@ -896,6 +1084,7 @@ final publicShareApiServiceProvider = Provider<PublicShareApiService>((ref) {
 /// Future provider for current user's profile (fetched from server)
 final currentUserProfileProvider = FutureProvider<UserProfileModel?>((ref) async {
   final api = ref.watch(friendsApiServiceProvider);
+  if (ref.watch(accountProvider) == null) return null;
   return api.getCurrentProfile();
 });
 
@@ -951,7 +1140,30 @@ final pendingRequestCountProvider = FutureProvider<int>((ref) async {
 final sharedPrayerProvider =
     FutureProvider.family<SharedPrayerModel?, String>((ref, prayerId) async {
   final api = ref.watch(sharedPrayerApiServiceProvider);
-  return api.getSharedPrayer(prayerId);
+  final shared = await api.getSharedPrayer(prayerId);
+
+  // Remember the code on this device so the author can open their own share
+  // link offline. Best effort: never let bookkeeping fail the screen.
+  try {
+    final codes = ref.read(localShareCodeRepositoryProvider);
+    if (shared == null || shared.deleted != 0) {
+      await codes.forgetPrayer(prayerId);
+    } else if (shared.shareCode.isNotEmpty) {
+      await codes.remember(
+        code: shared.shareCode,
+        prayerId: prayerId,
+        sharedPrayerId: shared.id,
+      );
+    }
+  } catch (_) {}
+
+  return shared;
+});
+
+/// Local-only code -> prayer memory used to open one's own share link offline.
+final localShareCodeRepositoryProvider =
+    Provider<LocalShareCodeRepository>((ref) {
+  return LocalShareCodeRepository(ref.watch(syncDatabaseProvider));
 });
 
 /// Future provider for prayer collaborators by prayer ID
@@ -974,6 +1186,17 @@ final groupByIdProvider =
     FutureProvider.family<GroupModel?, String>((ref, groupId) async {
   final api = ref.watch(groupsApiServiceProvider);
   return api.getGroupById(groupId);
+});
+
+/// Whether the signed-in user has left this group and keeps it only to read.
+///
+/// Defaults to false while the group is still loading. The server refuses every
+/// write from someone who has left regardless, so the worst a wrong guess costs
+/// is a button that briefly shows — whereas hiding the whole screen until the
+/// answer arrives would make every group look read-only for a moment.
+final groupIsReadOnlyProvider = Provider.family<bool, String>((ref, groupId) {
+  return ref.watch(groupByIdProvider(groupId)).valueOrNull?.isReadOnlyForViewer ??
+      false;
 });
 
 /// Future provider for group members by group ID
@@ -1083,9 +1306,13 @@ final authServiceProvider = Provider<AuthService>((ref) {
 final apiInterceptorProvider = Provider<ApiInterceptor>((ref) {
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
+  final prefs = ref.watch(sharedPreferencesProvider);
   final interceptor = ApiInterceptor(
     config: config,
     authService: authService,
+    // Read at refresh time: on first launch the id is written after this
+    // provider is built.
+    deviceIdResolver: () => prefs.getString('sync_device_id'),
   );
   ref.onDispose(() => interceptor.dispose());
   return interceptor;
@@ -1268,6 +1495,52 @@ final prayerReminderServiceProvider = Provider<PrayerReminderService>((ref) {
   );
 });
 
+/// True from launch until the signed-in user's id is known. Until then
+/// [currentUserIdProvider] looks exactly like signed out, and what is on the
+/// lock screen must not be cleared for that.
+final userIdPendingProvider = Provider<bool>((ref) =>
+    ref.watch(hasSessionProvider) &&
+    ref.watch(currentUserIdProvider) == 'default-user-id');
+
+/// The user signed in, or null. What the server is asked for on their behalf
+/// depends on this, so that the next user does not see the last one's.
+final accountProvider = Provider<String?>((ref) {
+  final auth = ref.watch(authServiceProvider);
+  final sub = auth.authStateChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return auth.currentUserId;
+});
+
+/// Whether there is a session. False once the server has ended it, which leaves
+/// [currentUserIdProvider] as it was.
+final hasSessionProvider = Provider<bool>((ref) {
+  final auth = ref.watch(authServiceProvider);
+  final sub = auth.authStateChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return auth.currentToken != null;
+});
+
+/// The zone reminders are scheduled in. Refreshed when the app comes back, as
+/// the phone may have travelled.
+final reminderTimeZoneProvider =
+    Provider<String?>((ref) => NotificationService.timeZone);
+
+/// Moves reminders set before the app knew the phone's time zone to the right
+/// hour, once per install.
+final reminderTimeZoneFixProvider = FutureProvider<void>((ref) async {
+  const done = 'prayer_reminders_local_time';
+  if (ref.watch(currentUserIdProvider) == 'default-user-id') return;
+  final prefs = ref.watch(sharedPreferencesProvider);
+  if (prefs.getBool(done) ?? false) return;
+  // Without the phone's zone they would only be set as UTC again.
+  if (NotificationService.timeZone == null) return;
+  await ref.watch(prayerReminderServiceProvider).rescheduleExisting();
+  // Signed in but not synced yet: the prayers these reminders belong to may
+  // still be on their way, so go through them again next launch.
+  final synced = await ref.watch(syncDatabaseProvider).getSyncState();
+  if (synced.lastPullTimestamp != null) await prefs.setBool(done, true);
+});
+
 // ==================== PRAYER ANALYTICS PROVIDERS ====================
 
 /// Provider for the prayer analytics service
@@ -1333,23 +1606,30 @@ final smartCollectionsServiceProvider =
   return SmartCollectionsService(db, userId);
 });
 
-/// Recently edited notes (top 20)
-final recentlyEditedNotesProvider =
-    FutureProvider<List<NoteModel>>((ref) async {
-  final service = ref.watch(smartCollectionsServiceProvider);
-  return service.getRecentlyEdited();
+// The smart collections. Streams, so they follow edits — they were cached
+// FutureProviders that nothing invalidated, and went stale for the session.
+//
+// autoDispose because a live query re-runs on every write to the tables it
+// reads, and nothing needs these most of the time: they are watched only while
+// the notes filter bar is open (for the counts on its chips) or while one of
+// them is the chosen view. Kept alive forever, all three would re-query on
+// every keystroke saved anywhere in the app.
+
+/// Recently edited notes (top 20), as ids.
+final recentlyEditedNoteIdsProvider =
+    StreamProvider.autoDispose<List<String>>((ref) {
+  return ref.watch(smartCollectionsServiceProvider).watchRecentlyEditedIds();
 });
 
-/// Untagged notes
-final untaggedNotesProvider = FutureProvider<List<NoteModel>>((ref) async {
-  final service = ref.watch(smartCollectionsServiceProvider);
-  return service.getUntaggedNotes();
+/// Untagged notes, as ids.
+final untaggedNoteIdsProvider =
+    StreamProvider.autoDispose<List<String>>((ref) {
+  return ref.watch(smartCollectionsServiceProvider).watchUntaggedIds();
 });
 
-/// Stale notes (no activity in 30 days)
-final staleNotesProvider = FutureProvider<List<NoteModel>>((ref) async {
-  final service = ref.watch(smartCollectionsServiceProvider);
-  return service.getStaleNotes();
+/// Notes with no activity in 30 days, as ids.
+final staleNoteIdsProvider = StreamProvider.autoDispose<List<String>>((ref) {
+  return ref.watch(smartCollectionsServiceProvider).watchStaleIds();
 });
 
 // ==================== BIBLE REFERENCE HISTORY PROVIDERS ====================

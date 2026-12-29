@@ -336,10 +336,16 @@ class PullEndpointSpec {
 /// { "type": "error", "message": "..." }
 /// ```
 ///
-/// Keepalive: Server sends WebSocket protocol-level pings (opcode 0x9)
-/// every 30s. The client's WebSocket library auto-responds with
-/// protocol-level pongs. No application-level ping/pong JSON messages
-/// are used.
+/// Keepalive: the server is expected to send WebSocket protocol-level pings
+/// (opcode 0x9) every 30s, which the client's WebSocket library answers
+/// automatically.
+///
+/// The [WebSocketEndpointSpec] tables below additionally describe an
+/// application-level `ping`/`pong` JSON pair. The two have contradicted each
+/// other since this file was written and only the server can settle which is
+/// real, so the client answers a JSON `ping` with a JSON `pong` as well: one
+/// extra frame if the server never sends one, against a connection dropped at
+/// every keepalive if it does.
 ///
 /// Implementation notes:
 /// ```
@@ -459,5 +465,11 @@ class SyncErrorCodes {
     'REQUEST_TIMEOUT': 'Request timeout',
     'INVALID_JSON': 'Invalid JSON request body',
     'INVALID_REQUEST': 'Invalid request',
+    // A group that still has active members always has at least one admin.
+    // These are the server refusing an action that would break that: leaving as
+    // the last admin without naming a successor, and demoting or removing the
+    // only admin.
+    'SUCCESSOR_REQUIRED': 'Choose who becomes an admin before you leave',
+    'LAST_ADMIN': 'This is the only admin — make someone else an admin first',
   };
 }

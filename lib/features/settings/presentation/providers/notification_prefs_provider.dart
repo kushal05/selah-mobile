@@ -8,6 +8,7 @@ import '../../domain/models/notification_preference.dart';
 
 final notificationPrefApiServiceProvider =
     Provider<NotificationPrefApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
   final deviceId = ref.watch(deviceIdProvider);

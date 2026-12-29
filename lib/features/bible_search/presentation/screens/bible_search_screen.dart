@@ -5,12 +5,16 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/navigation/routes.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../bible/domain/models/bible_version_info.dart';
 import '../../../bible/presentation/providers/bible_providers.dart';
 import '../../domain/models/bible_search_result.dart';
 import '../providers/bible_search_providers.dart';
 import '../widgets/bible_search_filters.dart';
 import '../widgets/bible_verse_result_card.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../bible/presentation/widgets/bible_download_prompt.dart';
 
 /// Dedicated Bible verse search screen.
 ///
@@ -46,6 +50,12 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
   bool _hasSearched = false;
   String? _error;
   BibleSearchFilters _filters = BibleSearchFilters.empty;
+
+  /// Set once the user edits the filters, so a late-arriving default does not
+  /// overwrite a deliberate choice.
+  bool _filtersTouched = false;
+  ProviderSubscription<AsyncValue<List<BibleVersionInfo>>>?
+      _defaultTranslationSub;
   BibleSearchSortOption _sortOption = BibleSearchSortOption.frequency;
 
   /// Cached verse count — fetched once from the worker isolate, then
@@ -66,9 +76,24 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
 
     // Pre-select the default translation so searches don't return
     // duplicate results for every installed version.
-    final defaultVersion = ref.read(defaultBibleVersionProvider);
-    if (defaultVersion.isNotEmpty) {
-      _filters = BibleSearchFilters(translations: {defaultVersion});
+    //
+    // Only once the translations are actually known. `defaultBibleVersionProvider`
+    // falls back to NKJV when the version list has not been read yet, and this
+    // runs at screen entry — so opening search soon after launch pinned every
+    // search to NKJV regardless of the user's real default, and never
+    // corrected, because this assignment happens once.
+    if (ref.read(bibleVersionStatesProvider).hasValue) {
+      _applyDefaultTranslation();
+    } else {
+      _defaultTranslationSub = ref.listenManual(
+        bibleVersionStatesProvider,
+        (_, next) {
+          // Only while the user has not chosen for themselves; their choice
+          // outranks a default that arrived late.
+          if (!mounted || _filtersTouched || !next.hasValue) return;
+          setState(_applyDefaultTranslation);
+        },
+      );
     }
 
     // Verse count runs in the background isolate; surface it once ready.
@@ -79,8 +104,16 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
     });
   }
 
+  void _applyDefaultTranslation() {
+    final defaultVersion = ref.read(defaultBibleVersionProvider);
+    if (defaultVersion.isNotEmpty) {
+      _filters = BibleSearchFilters(translations: {defaultVersion});
+    }
+  }
+
   @override
   void dispose() {
+    _defaultTranslationSub?.close();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -211,6 +244,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
   }
 
   void _onFiltersChanged(BibleSearchFilters newFilters) {
+    _filtersTouched = true;
     setState(() => _filters = newFilters);
 
     // Re-run search with new filters only if a search was already submitted.
@@ -232,15 +266,18 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
 
   void _showSortOptions() {
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
+            Padding(
               padding: AppTheme.paddingAllBase,
               child: Text(
-                'Sort by',
+                l10n(context).sortBy,
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
@@ -277,6 +314,9 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
 
   void _showVerseActions(BibleSearchResult result) {
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -296,13 +336,13 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
             const Divider(height: 1),
             ListTile(
               leading: const Icon(Icons.copy),
-              title: const Text('Copy verse'),
+              title: Text(l10n(context).copyVerse),
               onTap: () {
                 Clipboard.setData(ClipboardData(text: result.copyText));
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Verse copied to clipboard'),
+                  SnackBar(
+                    content: Text(l10n(context).verseCopiedToClipboard),
                     duration: Duration(seconds: 2),
                   ),
                 );
@@ -311,8 +351,8 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
             if (widget.selectMode)
               ListTile(
                 leading: const Icon(Icons.note_add),
-                title: const Text('Insert into note'),
-                subtitle: const Text('Returns verse to the editor'),
+                title: Text(l10n(context).insertIntoNote),
+                subtitle: Text(l10n(context).returnsVerseToTheEditor),
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.of(context).pop(result);
@@ -320,13 +360,14 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
               ),
             ListTile(
               leading: const Icon(Icons.menu_book),
-              title: const Text('View in chapter'),
+              title: Text(l10n(context).viewInChapter),
               subtitle: Text(
                 '${result.bookName} ${result.chapter}',
               ),
               onTap: () {
                 Navigator.pop(ctx);
-                context.go(
+                // push so Back returns to the search results.
+                context.push(
                   '${Routes.bible}/chapter'
                   '?bookId=${result.bookId}'
                   '&chapter=${result.chapter}'
@@ -359,9 +400,9 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
     final theme = parentTheme.copyWith(
       colorScheme: parentTheme.colorScheme.copyWith(
         primary: _bibleGreen,
-        onPrimary: Colors.white,
-        secondaryContainer: AppTheme.bibleBackground,
-        onSecondaryContainer: AppTheme.bibleForeground,
+        onPrimary: AppTheme.onAccent(_bibleGreen),
+        secondaryContainer: AppTheme.bibleSurfaceFor(parentTheme.brightness),
+        onSecondaryContainer: AppTheme.bibleInkFor(parentTheme.brightness),
       ),
     );
 
@@ -371,17 +412,25 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
       appBar: AppBar(
         backgroundColor: parentTheme.scaffoldBackgroundColor,
         elevation: 0,
-        // Only show a close button when opened as a verse-picker dialog.
-        // As a tab, no leading icon is needed.
-        leading: widget.selectMode
-            ? IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () => context.pop(),
-              )
-            : null,
+        // This is a pushed route on the root navigator, not a tab — the
+        // comment that used to sit here said otherwise, and with
+        // automaticallyImplyLeading false and a null leading there was no way
+        // back to the Bible at all.
+        //
+        // Close when it is a verse picker (it opens as a fullscreenDialog),
+        // back when it is the search screen proper.
+        leading: IconButton(
+          tooltip: widget.selectMode
+              ? l10n(context).closeSearch
+              : MaterialLocalizations.of(context).backButtonTooltip,
+          icon: Icon(widget.selectMode
+              ? Icons.close
+              : Icons.arrow_back_ios_new_rounded),
+          onPressed: () => context.pop(),
+        ),
         automaticallyImplyLeading: false,
-        title: const Text(
-          'Bible Search',
+        title: Text(
+          l10n(context).bibleSearch,
           style: AppTheme.headingMedium,
         ),
       ),
@@ -396,7 +445,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
                 autofocus: true,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search Bible verses...',
+                  hintText: l10n(context).searchBibleVerses,
                   filled: true,
                   fillColor: theme.colorScheme.surfaceContainerHighest,
                   prefixIcon: const Icon(Icons.search),
@@ -405,10 +454,12 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
+                              tooltip: l10n(context).clearSearch,
                               icon: const Icon(Icons.clear),
                               onPressed: _clearSearch,
                             ),
                             IconButton(
+                              tooltip: l10n(context).actionSearch,
                               icon: Icon(
                                 Icons.arrow_forward_rounded,
                                 color: theme.colorScheme.primary,
@@ -457,7 +508,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
 
     // Database not available
     if (!isAvailable) {
-      return _buildUnavailableState(theme);
+      return _buildUnavailableState();
     }
 
     // Database empty state — only after the count has actually returned.
@@ -465,7 +516,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
     // first response; assume the DB is non-empty so the user doesn't see a
     // misleading "no data" flash.
     if (_verseCount == 0 && !_hasSearched) {
-      return _buildEmptyDatabaseState(theme);
+      return _buildEmptyDatabaseState();
     }
 
     // Initial state (no search yet)
@@ -487,69 +538,27 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
     return _buildResultsList(theme);
   }
 
-  Widget _buildUnavailableState(ThemeData theme) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.error_outline,
-            size: 64,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(height: AppTheme.spacing16),
-          Text(
-            'Bible database not available',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: AppTheme.spacing8),
-          Text(
-            'The Bible database could not be loaded.\nPlease restart the app.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+  /// No Bible database at all — which is what someone who has never
+  /// downloaded a translation sees.
+  ///
+  /// It used to say "Please restart the app", which does not produce a Bible
+  /// and left nothing on screen to act on. Offer the download instead;
+  /// bibleDatabaseServiceProvider notifies when the database opens, so the
+  /// screen becomes searchable as soon as one lands.
+  Widget _buildUnavailableState() {
+    return BibleDownloadPrompt(
+      message: l10n(context).bibleDatabaseNotAvailable,
     );
   }
 
-  Widget _buildEmptyDatabaseState(ThemeData theme) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.library_books,
-            size: 64,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(height: AppTheme.spacing16),
-          Text(
-            'No Bible data loaded',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: AppTheme.spacing8),
-          Text(
-            'The Bible database has no verses.\nPlease reinstall the app to restore the data.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+  Widget _buildEmptyDatabaseState() {
+    // This used to say "Please reinstall the app to restore the data", which
+    // is both wrong — reinstalling is not how a Bible gets onto the device —
+    // and a dead end, since there was nothing here to act on. Offer the
+    // download instead: bibleDatabaseServiceProvider notifies when the
+    // database opens, so the screen becomes searchable as soon as one lands.
+    return BibleDownloadPrompt(
+      message: l10n(context).noBibleDataLoaded,
     );
   }
 
@@ -565,7 +574,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
           ),
           const SizedBox(height: AppTheme.spacing16),
           Text(
-            'Search Bible verses by text',
+            l10n(context).searchBibleVersesByText,
             style: TextStyle(
               fontSize: 16,
               color: theme.colorScheme.onSurfaceVariant,
@@ -573,9 +582,9 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
           ),
           const SizedBox(height: AppTheme.spacing8),
           Text(
-            'e.g., "faith hope love"',
+            l10n(context).eGFaithHopeLove,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 16,
               color: theme.colorScheme.outline,
               fontStyle: FontStyle.italic,
             ),
@@ -587,7 +596,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
             Text(
               '${_verseCount!} verses loaded',
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 color: theme.colorScheme.outline,
               ),
             ),
@@ -608,7 +617,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
           ),
           const SizedBox(height: AppTheme.spacing16),
           Text(
-            'Search failed',
+            l10n(context).searchFailed,
             style: TextStyle(
               fontSize: 16,
               color: theme.colorScheme.onSurfaceVariant,
@@ -619,7 +628,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
             _error!,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 14,
               color: theme.colorScheme.outline,
             ),
           ),
@@ -640,7 +649,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
           ),
           const SizedBox(height: AppTheme.spacing16),
           Text(
-            'No verses found',
+            l10n(context).noVersesFound,
             style: TextStyle(
               fontSize: 16,
               color: theme.colorScheme.onSurfaceVariant,
@@ -651,8 +660,8 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
             TextButton(
               onPressed: () =>
                   _onFiltersChanged(BibleSearchFilters.empty),
-              style: TextButton.styleFrom(foregroundColor: AppTheme.textMuted),
-              child: const Text('Clear filters'),
+              style: TextButton.styleFrom(foregroundColor: context.mutedText),
+              child: Text(l10n(context).clearFilters),
             ),
           ],
         ],
@@ -674,12 +683,14 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
               Text(
                 '${_results.length}${_hasMore ? '+' : ''} result${_results.length == 1 ? '' : 's'}',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const Spacer(),
-              GestureDetector(
+              Semantics(
+                button: true,
+                child: GestureDetector(
                 onTap: _showSortOptions,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -687,7 +698,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
                     Text(
                       _sortOption.label,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
@@ -699,6 +710,7 @@ class _BibleSearchScreenState extends ConsumerState<BibleSearchScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
             ],
           ),

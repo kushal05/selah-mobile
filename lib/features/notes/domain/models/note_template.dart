@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../l10n/l10n.dart';
+
 import 'block_type.dart';
 import 'editor_block.dart';
 import 'editor_document.dart';
@@ -14,6 +16,11 @@ import 'note.dart';
 /// content; users edit freely from the seed.
 class NoteTemplate {
   final String id;
+
+  /// Non-localised fallback, used for logging and by any caller without a
+  /// BuildContext. Anything the user reads resolves through [localisedName]
+  /// and [localisedDescription] below — the template list is a const, so the
+  /// strings cannot be looked up where they are declared.
   final String name;
   final String description;
   final IconData icon;
@@ -28,6 +35,28 @@ class NoteTemplate {
     required this.defaultTitle,
     required this.blocksBuilder,
   });
+
+  /// The name as the user should see it, in their language.
+  String localisedName(BuildContext context) => switch (id) {
+        'blank' => l10n(context).templateBlankName,
+        'sermon-notes' => l10n(context).templateSermonNotesName,
+        'prayer-journal' => l10n(context).templatePrayerJournalName,
+        'bible-study' => l10n(context).templateBibleStudyName,
+        'examen' => l10n(context).templateExamenName,
+        'gratitude' => l10n(context).templateGratitudeName,
+        _ => name,
+      };
+
+  /// The description as the user should see it, in their language.
+  String localisedDescription(BuildContext context) => switch (id) {
+        'blank' => l10n(context).templateBlankDesc,
+        'sermon-notes' => l10n(context).templateSermonNotesDesc,
+        'prayer-journal' => l10n(context).templatePrayerJournalDesc,
+        'bible-study' => l10n(context).templateBibleStudyDesc,
+        'examen' => l10n(context).templateExamenDesc,
+        'gratitude' => l10n(context).templateGratitudeDesc,
+        _ => description,
+      };
 
   /// Build a fresh [Note] seeded from this template. Each invocation creates
   /// new block IDs so the same template can be used multiple times.
@@ -76,24 +105,32 @@ final List<NoteTemplate> builtInNoteTemplates = [
     name: 'Blank Note',
     description: 'Start from scratch.',
     icon: Icons.insert_drive_file_outlined,
-    defaultTitle: 'Untitled Note',
+    // Empty, so the title field shows its placeholder and the user names the
+    // note themselves. A pre-filled 'Untitled Note' is a word they have to
+    // delete before they can write their own, and one they will often leave.
+    defaultTitle: '',
     blocksBuilder: () => [EditorBlock.paragraph()],
   ),
   NoteTemplate(
     id: 'sermon-notes',
     name: 'Sermon Notes',
-    description: 'Speaker, passage, key points, takeaways.',
+    description: 'Passage, key points, what to do next.',
     icon: Icons.record_voice_over_outlined,
     defaultTitle: 'Sermon Notes',
+    // No 'Speaker' section: the note already has a Preacher field in Note
+    // Details, which links to a real person record. Repeating it in the body
+    // stores the name twice, and the copy in the body is the one that cannot
+    // be searched, filtered or linked.
     blocksBuilder: () => [
-      _heading(2, 'Speaker'),
-      _paragraph(''),
       _heading(2, 'Passage'),
       _paragraph(''),
-      _heading(2, 'Key Points'),
+      _heading(2, 'Key points'),
       _bullet(''),
-      _heading(2, 'Application'),
-      _check('One thing I will do this week'),
+      // The prompt belongs in the heading. As the checkbox's own text it
+      // became the task — leaving the user a tick-box that reads 'One thing
+      // I will do this week' rather than the thing they decided to do.
+      _heading(2, 'Application — one thing I will do this week'),
+      _check(''),
     ],
   ),
   NoteTemplate(
@@ -154,7 +191,9 @@ final List<NoteTemplate> builtInNoteTemplates = [
     icon: Icons.favorite_outline,
     defaultTitle: 'Gratitude',
     blocksBuilder: () => [
-      _paragraph('Today I am thankful for…'),
+      // A heading, not a paragraph: as body text the prompt was content the
+      // user had to delete, and it read as though they had written it.
+      _heading(2, 'Today I am thankful for'),
       _bullet(''),
       _bullet(''),
       _bullet(''),

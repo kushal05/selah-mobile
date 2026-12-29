@@ -5,6 +5,9 @@ import '../../../../core/sync/models/note_block_model.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
 import '../../domain/models/note_revision.dart';
 import '../providers/database_provider.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/theme_colors.dart';
 
 /// Screen that shows a side-by-side comparison between a revision and the
 /// current note state.
@@ -35,7 +38,7 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Compare Versions'),
+        title: Text(l10n(context).compareVersions),
       ),
       body: currentBlocksAsync.when(
         loading: () => const DetailPageSkeleton(),
@@ -60,7 +63,7 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
                 const SizedBox(height: 16),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.refresh),
-                  label: const Text('Retry'),
+                  label: Text(l10n(context).retry),
                   onPressed: () => ref
                       .invalidate(currentNoteBlocksProvider(widget.noteId)),
                 ),
@@ -73,7 +76,7 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
           if (revisionData == null) {
             return Center(
               child: Text(
-                'Unable to read this revision.',
+                l10n(context).couldNotReadRevision,
                 style: TextStyle(color: cs.error),
               ),
             );
@@ -91,26 +94,30 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
                 color: cs.surfaceContainerLow,
                 child: Row(
                   children: [
+                    // shade50/shade200 are light-theme swatches with no dark
+                    // counterpart — these legend chips were near-white boxes
+                    // on a dark ground. Derived from the semantic colours so
+                    // both themes get a readable tint.
                     _LegendChip(
-                        color: Colors.red.shade50,
-                        borderColor: Colors.red.shade200,
-                        label: 'Removed'),
+                        color: AppTheme.error.withValues(alpha: 0.14),
+                        borderColor: AppTheme.error.withValues(alpha: 0.35),
+                        label: l10n(context).removed),
                     const SizedBox(width: 12),
                     _LegendChip(
-                        color: Colors.green.shade50,
-                        borderColor: Colors.green.shade200,
-                        label: 'Added'),
+                        color: AppTheme.success.withValues(alpha: 0.14),
+                        borderColor: AppTheme.success.withValues(alpha: 0.35),
+                        label: l10n(context).added),
                     const SizedBox(width: 12),
                     _LegendChip(
-                        color: Colors.amber.shade50,
-                        borderColor: Colors.amber.shade200,
-                        label: 'Changed'),
+                        color: AppTheme.warning.withValues(alpha: 0.14),
+                        borderColor: AppTheme.warning.withValues(alpha: 0.35),
+                        label: l10n(context).changed),
                     const Spacer(),
                     Text(
                       '${diffLines.length} differences',
                       style: TextStyle(
-                        fontSize: 12,
-                        color: cs.onSurface.withValues(alpha: 0.5),
+                        fontSize: 13,
+                        color: context.mutedText,
                       ),
                     ),
                   ],
@@ -129,19 +136,19 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Previous',
+                        l10n(context).previous,
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w600,
-                          color: cs.onSurface.withValues(alpha: 0.6),
+                          color: context.mutedText,
                         ),
                       ),
                     ),
                     Expanded(
                       child: Text(
-                        'Current',
+                        l10n(context).current,
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w600,
-                          color: cs.onSurface.withValues(alpha: 0.6),
+                          color: context.mutedText,
                         ),
                       ),
                     ),
@@ -153,9 +160,9 @@ class _RevisionDiffViewState extends ConsumerState<RevisionDiffView> {
                 child: diffLines.isEmpty
                     ? Center(
                         child: Text(
-                          'No differences found',
+                          l10n(context).noDifferencesFound,
                           style: TextStyle(
-                            color: cs.onSurface.withValues(alpha: 0.5),
+                            color: context.mutedText,
                           ),
                         ),
                       )
@@ -255,7 +262,7 @@ class _DiffRow extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: diff.oldText != null
                       ? null
-                      : theme.colorScheme.onSurface.withValues(alpha: 0.2),
+                      : context.mutedText,
                   decoration: diff.type == _DiffType.removed
                       ? TextDecoration.lineThrough
                       : null,
@@ -278,7 +285,7 @@ class _DiffRow extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: diff.newText != null
                       ? null
-                      : theme.colorScheme.onSurface.withValues(alpha: 0.2),
+                      : context.mutedText,
                 ),
               ),
             ),
@@ -288,28 +295,30 @@ class _DiffRow extends StatelessWidget {
     );
   }
 
+  // Derived from the semantic colours rather than shadeNN swatches, which
+  // are light-theme only and rendered as near-white blocks in dark mode.
   Color _oldBgColor() => switch (diff.type) {
-        _DiffType.removed => Colors.red.shade50,
-        _DiffType.changed => Colors.amber.shade50,
+        _DiffType.removed => AppTheme.error.withValues(alpha: 0.14),
+        _DiffType.changed => AppTheme.warning.withValues(alpha: 0.14),
         _DiffType.added => Colors.transparent,
       };
 
   Color _oldBorderColor() => switch (diff.type) {
-        _DiffType.removed => Colors.red.shade200,
-        _DiffType.changed => Colors.amber.shade200,
-        _DiffType.added => Colors.grey.shade200,
+        _DiffType.removed => AppTheme.error.withValues(alpha: 0.35),
+        _DiffType.changed => AppTheme.warning.withValues(alpha: 0.35),
+        _DiffType.added => AppTheme.mutedGrey.withValues(alpha: 0.35),
       };
 
   Color _newBgColor() => switch (diff.type) {
-        _DiffType.added => Colors.green.shade50,
-        _DiffType.changed => Colors.green.shade50,
+        _DiffType.added => AppTheme.success.withValues(alpha: 0.14),
+        _DiffType.changed => AppTheme.success.withValues(alpha: 0.14),
         _DiffType.removed => Colors.transparent,
       };
 
   Color _newBorderColor() => switch (diff.type) {
-        _DiffType.added => Colors.green.shade200,
-        _DiffType.changed => Colors.green.shade200,
-        _DiffType.removed => Colors.grey.shade200,
+        _DiffType.added => AppTheme.success.withValues(alpha: 0.35),
+        _DiffType.changed => AppTheme.success.withValues(alpha: 0.35),
+        _DiffType.removed => AppTheme.mutedGrey.withValues(alpha: 0.35),
       };
 }
 
@@ -342,8 +351,8 @@ class _LegendChip extends StatelessWidget {
         Text(
           label,
           style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+            fontSize: 12,
+            color: context.mutedText,
           ),
         ),
       ],

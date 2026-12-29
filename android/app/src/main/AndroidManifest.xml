@@ -9,10 +9,12 @@
     <application
         android:label="@string/app_name"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round">
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:screenOrientation="portrait"
             android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
@@ -39,6 +41,15 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="selahapp.in"/>
             </intent-filter>
+
+            <!-- Custom scheme used by the web page's "Open in Selah app" button.
+                 Works without assetlinks.json domain verification. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="selah" android:host="selahapp.in"/>
+            </intent-filter>
         </activity>
         <!-- Notification receivers for scheduled notifications -->
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
@@ -54,6 +65,15 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="notify_reminders" />
+        <!-- FCM: the icon and tint for pushes the system shows while the app is
+             closed. Unset, it used the full-colour launcher icon, which the
+             status bar reduces to its outline: a white square. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_selah" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_accent" />
         <!-- FileProvider for APK install intents (OTA updates) -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -129,6 +149,30 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/appwidget_pray_today" />
+        </receiver>
+
+        <!-- Verse list: home screen, and lock screen where the phone allows it -->
+        <receiver
+            android:name=".widgets.VerseListWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/appwidget_verse_list" />
+        </receiver>
+        <!-- Next/previous, the timed change, and restarting it after a reboot,
+             an app update or a clock change -->
+        <receiver
+            android:name=".widgets.LockVersesReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
         </receiver>
 
         <!-- Native config screens for the pin widgets -->

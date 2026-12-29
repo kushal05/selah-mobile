@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../database/sync_database.dart';
+import '../models/field_timestamps.dart';
 import '../models/folder_model.dart';
 import '../models/oplog_entry.dart';
 import 'base_sync_repository.dart';
+import 'song_folder_repository.dart';
 import '../../testing/test_clock.dart';
 
 /// Repository for folder operations
@@ -18,6 +22,9 @@ import '../../testing/test_clock.dart';
 /// 2. Update updatedAt + version
 /// 3. Create an oplog entry
 class FolderRepository extends BaseSyncRepository<FolderModel> {
+  @override
+  bool get trashedAtIsInstruction => true;
+
   final SyncDatabase _db;
   final String _deviceId;
 
@@ -385,6 +392,10 @@ class FolderRepository extends BaseSyncRepository<FolderModel> {
 
         await _db.into(_db.oplog).insert(_oplogToCompanion(descendantOplog));
       }
+
+      // Songbook links into any of them go too. The songs themselves stay.
+      await SongFolderRepository(_db, deviceId).deleteLinksForFolders(
+          [id, ...descendants.map((d) => d.id)]);
     });
   }
 
@@ -399,14 +410,14 @@ class FolderRepository extends BaseSyncRepository<FolderModel> {
 
     await _db.transaction(() async {
       final trashed = existing.moveToTrash();
-      final oplogEntry = createUpdateOp(trashed);
+      final oplogEntry = createTrashOp(trashed);
       await (_db.update(_db.folders)..where((f) => f.id.equals(id)))
           .write(_toCompanion(trashed));
       await _db.into(_db.oplog).insert(_oplogToCompanion(oplogEntry));
 
       for (final descendant in descendants) {
         final trashedDesc = descendant.moveToTrash();
-        final descOplog = createUpdateOp(trashedDesc);
+        final descOplog = createTrashOp(trashedDesc);
         await (_db.update(_db.folders)..where((f) => f.id.equals(descendant.id)))
             .write(_toCompanion(trashedDesc));
         await _db.into(_db.oplog).insert(_oplogToCompanion(descOplog));
@@ -420,7 +431,7 @@ class FolderRepository extends BaseSyncRepository<FolderModel> {
     if (existing == null) throw FolderNotFoundException(id);
 
     final restored = existing.restoreFromTrash();
-    final oplogEntry = createUpdateOp(restored);
+    final oplogEntry = createTrashOp(restored);
 
     await _db.transaction(() async {
       await (_db.update(_db.folders)..where((f) => f.id.equals(id)))
@@ -497,6 +508,7 @@ class FolderRepository extends BaseSyncRepository<FolderModel> {
       deleted: row.deleted,
       trashedAt: row.trashedAt,
       createdAt: row.createdAt,
+      fieldUpdatedAt: parseFieldTimestamps(row.fieldUpdatedAt),
     );
   }
 
@@ -515,6 +527,7 @@ class FolderRepository extends BaseSyncRepository<FolderModel> {
       deleted: Value(model.deleted),
       trashedAt: Value(model.trashedAt),
       createdAt: Value(model.createdAt),
+      fieldUpdatedAt: Value(jsonEncode(model.fieldUpdatedAt)),
     );
   }
 

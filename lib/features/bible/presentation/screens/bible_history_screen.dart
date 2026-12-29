@@ -7,6 +7,8 @@ import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/navigation/routes.dart';
 import '../providers/bible_providers.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../shared/utils/date_format.dart';
 
 /// Groups history entries into Today / Yesterday / Older date buckets.
 enum _DateGroup {
@@ -14,14 +16,16 @@ enum _DateGroup {
   yesterday,
   older;
 
-  String get label {
+  /// Takes a context because these are user-facing strings; an enum has no
+  /// widget tree of its own to look them up in.
+  String label(BuildContext context) {
     switch (this) {
       case _DateGroup.today:
-        return 'Today';
+        return l10n(context).today;
       case _DateGroup.yesterday:
-        return 'Yesterday';
+        return l10n(context).yesterday;
       case _DateGroup.older:
-        return 'Older';
+        return l10n(context).older;
     }
   }
 }
@@ -39,11 +43,11 @@ class BibleHistoryScreen extends ConsumerWidget {
       appBar: AppBar(
         backgroundColor: theme.scaffoldBackgroundColor,
         elevation: 0,
-        title: Text('Reading History', style: AppTheme.headingMedium),
+        title: Text(l10n(context).readingHistory, style: AppTheme.headingMedium),
         actions: [
           IconButton(
             icon: const Icon(Icons.delete_outline),
-            tooltip: 'Clear all history',
+            tooltip: l10n(context).clearAllHistory,
             onPressed: () => _confirmClearAll(context, ref),
           ),
         ],
@@ -54,13 +58,13 @@ class BibleHistoryScreen extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Failed to load history',
+              Text(l10n(context).couldNotLoadHistory,
                   style: TextStyle(color: theme.colorScheme.error)),
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () =>
                     ref.invalidate(bibleReferenceHistoryStreamProvider),
-                child: const Text('Retry'),
+                child: Text(l10n(context).retry),
               ),
             ],
           ),
@@ -75,13 +79,13 @@ class BibleHistoryScreen extends ConsumerWidget {
                       size: 64, color: theme.colorScheme.outline),
                   const SizedBox(height: 16),
                   Text(
-                    'No reading history yet',
+                    l10n(context).noReadingHistoryYet,
                     style: AppTheme.bodyBase
                         .copyWith(color: theme.colorScheme.outline),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Open a Bible chapter to start tracking',
+                    l10n(context).openABibleChapterToStartTracking,
                     style: AppTheme.bodySmallStyle
                         .copyWith(color: theme.colorScheme.outline),
                   ),
@@ -90,7 +94,7 @@ class BibleHistoryScreen extends ConsumerWidget {
             );
           }
 
-          final grouped = _groupByDate(entries);
+          final grouped = _groupByDate(context, entries);
           return ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: AppTheme.spacing8),
             itemCount: grouped.length,
@@ -99,7 +103,8 @@ class BibleHistoryScreen extends ConsumerWidget {
               return _DateGroupSection(
                 group: group,
                 onTap: (entry) => _navigateToChapter(context, ref, entry),
-                onDelete: (entry) => _deleteEntry(ref, entry.id),
+                onDelete: (entry) =>
+                    _deleteEntry(context, ref, entry.id),
               );
             },
           );
@@ -110,7 +115,7 @@ class BibleHistoryScreen extends ConsumerWidget {
 
   /// Group entries into Today / Yesterday / Older buckets.
   List<_GroupedEntries> _groupByDate(
-      List<BibleReferenceHistoryModel> entries) {
+      BuildContext context, List<BibleReferenceHistoryModel> entries) {
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
     final yesterdayStart = todayStart.subtract(const Duration(days: 1));
@@ -137,11 +142,11 @@ class BibleHistoryScreen extends ConsumerWidget {
     final groups = <_GroupedEntries>[];
     if (today.isNotEmpty) {
       groups.add(_GroupedEntries(
-          label: _DateGroup.today.label, entries: today));
+          label: _DateGroup.today.label(context), entries: today));
     }
     if (yesterday.isNotEmpty) {
       groups.add(_GroupedEntries(
-          label: _DateGroup.yesterday.label, entries: yesterday));
+          label: _DateGroup.yesterday.label(context), entries: yesterday));
     }
     // Sort older date keys descending
     final sortedDates = olderMap.keys.toList()..sort((a, b) => b.compareTo(a));
@@ -158,11 +163,7 @@ class BibleHistoryScreen extends ConsumerWidget {
     final parts = dateKey.split('-');
     final date = DateTime(
         int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
+    return formatMediumDate(date);
   }
 
   void _navigateToChapter(
@@ -179,21 +180,34 @@ class BibleHistoryScreen extends ConsumerWidget {
     );
   }
 
-  void _deleteEntry(WidgetRef ref, String id) {
-    ref.read(bibleReferenceHistoryRepositoryProvider).deleteEntry(id);
+  // Awaited, not fired and forgotten. An unawaited future that throws becomes
+  // an unhandled async error, and the user's only clue was the row staying
+  // where it was.
+  Future<void> _deleteEntry(
+      BuildContext context, WidgetRef ref, String id) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final failed = l10n(context).couldNotRemoveHistoryEntry;
+    try {
+      await ref.read(bibleReferenceHistoryRepositoryProvider).deleteEntry(id);
+    } catch (_) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(failed),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
   }
 
   void _confirmClearAll(BuildContext context, WidgetRef ref) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear Reading History'),
-        content: const Text(
-            'This will delete all your reading history. This action cannot be undone.'),
+        title: Text(l10n(context).clearReadingHistory),
+        content: Text(
+            l10n(context).thisWillDeleteAllYourReadingHistoryThisActio),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () {
@@ -203,7 +217,7 @@ class BibleHistoryScreen extends ConsumerWidget {
                   .read(bibleReferenceHistoryRepositoryProvider)
                   .clearHistory(userId);
             },
-            child: Text('Clear All',
+            child: Text(l10n(context).clearAll,
                 style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
         ],
@@ -299,7 +313,7 @@ class _HistoryListTile extends StatelessWidget {
       trailing: IconButton(
         icon: Icon(Icons.close, size: 18, color: theme.colorScheme.outline),
         onPressed: onDelete,
-        tooltip: 'Remove',
+        tooltip: l10n(context).remove,
       ),
       onTap: onTap,
     );

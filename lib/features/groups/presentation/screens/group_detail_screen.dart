@@ -12,9 +12,13 @@ import '../../../../core/sync/models/group_feed_item.dart';
 import '../../../../core/sync/models/prayer_model.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../prayers/presentation/screens/prayer_detail_screen.dart';
-import '../../../prayers/presentation/screens/add_prayer_screen.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
 import '../widgets/announcement_card.dart';
+import '../widgets/choose_successor_dialog.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../prayers/presentation/widgets/quick_prayer_sheet.dart';
 
 /// Group detail screen with tabs for prayers, announcements, and info
 class GroupDetailScreen extends ConsumerStatefulWidget {
@@ -51,11 +55,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
       loading: () =>
           const Scaffold(body: DetailPageSkeleton()),
       error: (error, stack) =>
-          Scaffold(body: Center(child: Text('Error: $error'))),
+          Scaffold(body: Center(child: Text(UserFacingError.forLoad(error)))),
       data: (group) {
         if (group == null) {
-          return const Scaffold(
-            body: Center(child: Text('Group not found')),
+          return Scaffold(
+            body: Center(child: Text(l10n(context).groupNotFound)),
           );
         }
 
@@ -69,15 +73,19 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
                 loading: () => const SizedBox.shrink(),
                 error: (_, _) => const SizedBox.shrink(),
                 data: (members) {
-                  final authService = ref.read(authServiceProvider);
-                  final userId = authService.currentUserId ?? '';
+                  final userId = ref.watch(currentUserIdProvider);
                   final currentMember = members
                       .where((m) => m.memberUserId == userId)
                       .toList();
                   final isAdmin = currentMember.isNotEmpty &&
                       currentMember.first.isAdmin;
 
-                  if (!isAdmin) return const SizedBox.shrink();
+                  // A group you have left offers nothing to manage. The roster leaves
+                  // former members off, so isAdmin is already false for them — this is
+                  // belt and braces for the moment before the roster arrives.
+                  if (!isAdmin || ref.watch(groupIsReadOnlyProvider(widget.groupId))) {
+                    return const SizedBox.shrink();
+                  }
 
                   return PopupMenuButton<String>(
                     onSelected: (value) {
@@ -94,24 +102,24 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
                       }
                     },
                     itemBuilder: (context) => [
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'members',
-                        child: Text('Manage Members'),
+                        child: Text(l10n(context).manageMembers),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'share',
-                        child: Text('Share Join Code'),
+                        child: Text(l10n(context).shareJoinCode),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'edit',
-                        child: Text('Edit Group'),
+                        child: Text(l10n(context).editGroup),
                       ),
                       const PopupMenuDivider(),
                       PopupMenuItem(
                         value: 'delete',
                         child: Text(
-                          'Delete Group',
-                          style: TextStyle(color: Colors.red.shade600),
+                          l10n(context).deleteGroup,
+                          style: TextStyle(color: context.dangerText),
                         ),
                       ),
                     ],
@@ -121,8 +129,8 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
             ],
             bottom: TabBar(
               controller: _tabController,
-              labelColor: AppTheme.teal,
-              unselectedLabelColor: Colors.grey.shade600,
+              labelColor: context.accentInk(AppTheme.teal),
+              unselectedLabelColor: context.mutedText,
               indicatorColor: AppTheme.teal,
               isScrollable: true,
               tabAlignment: TabAlignment.start,
@@ -136,15 +144,45 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
               ],
             ),
           ),
-          body: TabBarView(
-            controller: _tabController,
+          body: Column(
             children: [
-              _OverviewTab(groupId: widget.groupId),
-              _FeedTab(groupId: widget.groupId),
-              _PrayersTab(groupId: widget.groupId),
-              _AnnouncementsTab(groupId: widget.groupId),
-              _MembersTab(groupId: widget.groupId),
-              _InfoTab(groupId: widget.groupId),
+              // Said once, at the top, rather than left for the reader to
+              // infer from buttons that are no longer there.
+              if (group.isReadOnlyForViewer)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppTheme.spacing16,
+                      vertical: AppTheme.spacing8),
+                  color: AppTheme.mutedGrey.withValues(alpha: 0.12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.history_outlined,
+                          size: AppTheme.iconSM, color: context.mutedText),
+                      const SizedBox(width: AppTheme.spacing8),
+                      Expanded(
+                        child: Text(
+                          l10n(context).readOnlyYouLeftThisGroup,
+                          style: TextStyle(
+                              color: context.mutedText, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _OverviewTab(groupId: widget.groupId),
+                    _FeedTab(groupId: widget.groupId),
+                    _PrayersTab(groupId: widget.groupId),
+                    _AnnouncementsTab(groupId: widget.groupId),
+                    _MembersTab(groupId: widget.groupId),
+                    _InfoTab(groupId: widget.groupId),
+                  ],
+                ),
+              ),
             ],
           ),
         );
@@ -156,11 +194,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Group Join Code'),
+        title: Text(l10n(context).groupJoinCode),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Share this code with others to invite them:'),
+            Text(l10n(context).shareThisCodeWithOthersToInviteThem),
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.symmetric(
@@ -171,11 +209,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
               ),
               child: Text(
                 joinCode,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 4,
-                  color: AppTheme.teal,
+                  color: context.accentInk(AppTheme.teal),
                 ),
               ),
             ),
@@ -187,13 +225,13 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
               Clipboard.setData(ClipboardData(text: joinCode));
               Navigator.pop(context);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Code copied to clipboard'),
+                SnackBar(
+                  content: Text(l10n(context).codeCopiedToClipboard),
                   behavior: SnackBarBehavior.floating,
                 ),
               );
             },
-            child: const Text('Copy'),
+            child: Text(l10n(context).copy),
           ),
           TextButton(
             onPressed: () {
@@ -202,11 +240,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
                 'Join our group!\n\nCode: $joinCode\n$link',
               );
             },
-            child: const Text('Share'),
+            child: Text(l10n(context).share),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Done'),
+            child: Text(l10n(context).done),
           ),
         ],
       ),
@@ -224,14 +262,14 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Edit Group'),
+        title: Text(l10n(context).editGroup),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameController,
               decoration: InputDecoration(
-                labelText: 'Group Name',
+                labelText: l10n(context).groupName,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
@@ -243,7 +281,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
               controller: descController,
               maxLines: 3,
               decoration: InputDecoration(
-                labelText: 'Description',
+                labelText: l10n(context).description,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
@@ -255,11 +293,11 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
+            child: Text(l10n(context).actionSave),
           ),
         ],
       ),
@@ -283,7 +321,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to update: $e'),
+            content: Text(UserFacingError.message(e, action: 'update')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -298,19 +336,19 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Group'),
-        content: const Text(
-          'Are you sure you want to delete this group? This action cannot be undone.',
+        title: Text(l10n(context).deleteGroup),
+        content: Text(
+          l10n(context).areYouSureYouWantToDeleteThisGroupThisAction,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Delete'),
+            style: TextButton.styleFrom(foregroundColor: context.dangerText),
+            child: Text(l10n(context).actionDelete),
           ),
         ],
       ),
@@ -327,7 +365,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen>
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to delete: $e'),
+            content: Text(UserFacingError.message(e, action: 'delete')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -373,10 +411,10 @@ class _OverviewTab extends ConsumerWidget {
                           AppTheme.teal.withValues(alpha: 0.1),
                       child: Text(
                         group.initials,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.teal,
+                          color: context.accentInk(AppTheme.teal),
                         ),
                       ),
                     ),
@@ -397,8 +435,8 @@ class _OverviewTab extends ConsumerWidget {
                             Text(
                               group.description,
                               style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade600,
+                                fontSize: 16,
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
                               ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -420,7 +458,7 @@ class _OverviewTab extends ConsumerWidget {
             children: [
               _OverviewStatCard(
                 icon: Icons.people_outline,
-                label: 'Members',
+                label: l10n(context).members,
                 count: membersAsync.whenOrNull(
                         data: (members) => members.length) ??
                     0,
@@ -428,7 +466,7 @@ class _OverviewTab extends ConsumerWidget {
               const SizedBox(width: 12),
               _OverviewStatCard(
                 icon: Icons.volunteer_activism,
-                label: 'Prayers',
+                label: l10n(context).navPrayers,
                 count: prayersAsync.whenOrNull(
                         data: (prayers) => prayers.length) ??
                     0,
@@ -436,7 +474,7 @@ class _OverviewTab extends ConsumerWidget {
               const SizedBox(width: 12),
               _OverviewStatCard(
                 icon: Icons.campaign_outlined,
-                label: 'Posts',
+                label: l10n(context).posts,
                 count: announcementsAsync.whenOrNull(
                         data: (announcements) => announcements.length) ??
                     0,
@@ -460,14 +498,14 @@ class _OverviewTab extends ConsumerWidget {
                   Row(
                     children: [
                       Icon(Icons.push_pin,
-                          size: 16, color: Colors.grey.shade600),
+                          size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
                       const SizedBox(width: 4),
                       Text(
-                        'Pinned',
+                        l10n(context).pinned,
                         style: TextStyle(
-                          fontSize: 14,
+                          fontSize: 16,
                           fontWeight: FontWeight.w600,
-                          color: Colors.grey.shade600,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -496,8 +534,8 @@ class _OverviewTab extends ConsumerWidget {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.grey.shade600,
+                                  fontSize: 14,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -536,7 +574,7 @@ class _OverviewStatCard extends StatelessWidget {
         ),
         child: Column(
           children: [
-            Icon(icon, size: 24, color: AppTheme.teal),
+            Icon(icon, size: 24, color: context.accentInk(AppTheme.teal)),
             const SizedBox(height: 8),
             Text(
               count.toString(),
@@ -548,8 +586,8 @@ class _OverviewStatCard extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey.shade600,
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -572,13 +610,25 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
   @override
   Widget build(BuildContext context) {
     final groupPrayersAsync = ref.watch(groupPrayersProvider(widget.groupId));
+    final readOnly = ref.watch(groupIsReadOnlyProvider(widget.groupId));
+    // Who may take a share down: the person who shared it, and whoever
+    // manages the group — an inappropriate prayer needs a moderator, and the
+    // author is not always around to remove it.
+    final viewerId = ref.watch(currentUserIdProvider);
+    final canManage = ref
+            .watch(groupMembersProvider(widget.groupId))
+            .valueOrNull
+            ?.where((m) => m.memberUserId == viewerId)
+            .firstOrNull
+            ?.canManage ??
+        false;
     final allPrayersAsync = ref.watch(prayersStreamProvider);
 
     return Stack(
       children: [
         groupPrayersAsync.when(
           loading: () => const ListTileSkeletonList(count: 5, hasLeading: false),
-          error: (error, stack) => Center(child: Text('Error: $error')),
+          error: (error, stack) => Center(child: Text(UserFacingError.forLoad(error))),
           data: (groupPrayers) {
             if (groupPrayers.isEmpty) {
               return Center(
@@ -588,22 +638,22 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(Icons.volunteer_activism,
-                          size: 48, color: Colors.grey.shade400),
+                          size: 48, color: context.hintText),
                       const SizedBox(height: 16),
                       Text(
-                        'No prayers shared yet',
+                        l10n(context).noPrayersSharedYet,
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
-                          color: Colors.grey.shade600,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Tap + to add a prayer to this group',
+                        l10n(context).tapToAddAPrayerToThisGroup,
                         style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade500,
+                          fontSize: 16,
+                          color: context.mutedText,
                         ),
                         textAlign: TextAlign.center,
                       ),
@@ -640,17 +690,17 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                 Row(
                   children: [
                     _StatChip(
-                        label: 'Active',
+                        label: l10n(context).active,
                         count: activeCount,
                         color: AppTheme.teal),
                     const SizedBox(width: 8),
                     _StatChip(
-                        label: 'Answered',
+                        label: l10n(context).answered,
                         count: answeredCount,
                         color: AppTheme.teal),
                     const SizedBox(width: 8),
                     _StatChip(
-                        label: 'Archived',
+                        label: l10n(context).archived,
                         count: archivedCount,
                         color: AppTheme.mutedGrey),
                   ],
@@ -663,7 +713,9 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                   final title = prayer?.title ?? 'Prayer';
                   final status = prayer?.status;
 
-                  return GestureDetector(
+                  return Semantics(
+                    button: true,
+                    child: GestureDetector(
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) =>
@@ -680,8 +732,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                       child: Row(
                         children: [
                           Icon(Icons.volunteer_activism,
-                              color: AppTheme.teal
-                                  .withValues(alpha: 0.7)),
+                              color: context.accentInk(AppTheme.teal)),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -691,7 +742,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                                 Text(
                                   title,
                                   style: const TextStyle(
-                                    fontSize: 15,
+                                    fontSize: 16,
                                     fontWeight: FontWeight.w600,
                                   ),
                                   maxLines: 1,
@@ -701,20 +752,38 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                                 Text(
                                   'Added by ${gp.addedByUsername}',
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.grey.shade600,
+                                    fontSize: 14,
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                          if (!readOnly && (gp.addedByUserId == viewerId || canManage))
+                            PopupMenuButton<String>(
+                              tooltip: l10n(context).moreOptions,
+                              onSelected: (_) => removePrayerFromGroup(
+                                  context, ref, widget.groupId, gp.id),
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: 'remove',
+                                  child: Text(
+                                    l10n(context).removePrayerFromGroup,
+                                    style: TextStyle(color: context.dangerText),
+                                  ),
+                                ),
+                              ],
+                              child: Icon(Icons.more_vert,
+                                  color: context.hintText, size: 20),
+                            ),
                           if (status != null) _buildStatusBadge(status),
                           const SizedBox(width: 4),
                           Icon(Icons.chevron_right,
-                              color: Colors.grey.shade400, size: 20),
+                              color: context.hintText, size: 20),
                         ],
                       ),
                     ),
+                  ),
                   );
                 }),
                 // Bottom spacing for FAB
@@ -723,6 +792,8 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
             );
           },
         ),
+        // Nothing to add to a group you have left.
+        if (!readOnly)
         Positioned(
           bottom: 16,
           right: 16,
@@ -730,7 +801,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
             heroTag: 'add_group_prayer',
             onPressed: () => _showAddPrayerOptions(context),
             backgroundColor: AppTheme.teal,
-            child: const Icon(Icons.add, color: Colors.white),
+            child: Icon(Icons.add, color: AppTheme.onAccent(AppTheme.teal)),
           ),
         ),
       ],
@@ -739,6 +810,9 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
 
   void _showAddPrayerOptions(BuildContext context) {
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -751,7 +825,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'Add Prayer to Group',
+                  l10n(context).addPrayerToGroup,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -764,14 +838,14 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                     color: AppTheme.teal.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.add,
-                      color: AppTheme.teal, size: 20),
+                  child: Icon(Icons.add,
+                      color: context.accentInk(AppTheme.teal), size: 20),
                 ),
-                title: const Text('Create New Prayer'),
+                title: Text(l10n(context).createNewPrayer),
                 subtitle: Text(
-                  'Create a new prayer and add it to this group',
+                  l10n(context).createANewPrayerAndAddItToThisGroup,
                   style: TextStyle(
-                      fontSize: 12, color: Colors.grey.shade600),
+                      fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
                 onTap: () {
                   Navigator.pop(context);
@@ -785,14 +859,14 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                     color: AppTheme.teal.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.playlist_add,
-                      color: AppTheme.teal, size: 20),
+                  child: Icon(Icons.playlist_add,
+                      color: context.accentInk(AppTheme.teal), size: 20),
                 ),
-                title: const Text('Add Existing Prayer'),
+                title: Text(l10n(context).addExistingPrayer),
                 subtitle: Text(
-                  'Choose from your personal prayers',
+                  l10n(context).chooseFromYourPersonalPrayers,
                   style: TextStyle(
-                      fontSize: 12, color: Colors.grey.shade600),
+                      fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
                 onTap: () {
                   Navigator.pop(context);
@@ -808,36 +882,29 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
   }
 
   Future<void> _createNewPrayerForGroup(BuildContext context) async {
-    // Navigate to add prayer screen, wait for result
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const AddPrayerScreen()),
-    );
-
-    if (!context.mounted) return;
-
-    // After returning, get the user's most recent prayer and offer to add it
-    final prayers =
-        ref.read(prayersStreamProvider).valueOrNull ?? <PrayerModel>[];
-    if (prayers.isEmpty) return;
-
-    // Get the newest prayer (sorted by updatedAt DESC)
-    final newest = prayers.first;
+    // The same sheet the rest of the app uses. This pushed the full 14-control
+    // AddPrayerScreen instead, and then guessed which prayer had just been
+    // created by taking the newest from the stream — so cancelling, or a sync
+    // arriving first, offered the wrong prayer to the group. The sheet now
+    // returns what it made, so there is nothing to guess.
+    final newest = await showQuickPrayerSheet(context);
+    if (newest == null || !context.mounted) return;
 
     final addToGroup = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add to Group?'),
+        title: Text(l10n(context).addToGroup),
         content: Text(
           'Would you like to add "${newest.title}" to this group?',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('No'),
+            child: Text(l10n(context).no),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Yes, Add'),
+            child: Text(l10n(context).yesAdd),
           ),
         ],
       ),
@@ -849,10 +916,26 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
   }
 
   Future<void> _showExistingPrayersPicker(BuildContext context) async {
-    final allPrayers =
-        ref.read(prayersStreamProvider).valueOrNull ?? <PrayerModel>[];
-    final groupPrayers =
-        ref.read(groupPrayersProvider(widget.groupId)).valueOrNull ?? [];
+    final allPrayersAsync = ref.read(prayersStreamProvider);
+    final groupPrayersAsync = ref.read(groupPrayersProvider(widget.groupId));
+
+    // Both reads collapsed to an empty list, and an empty list of prayers took
+    // the same exit as a full group: "All your prayers are already in this
+    // group", over a read that never came back. Say which it was.
+    final failure = allPrayersAsync.error ?? groupPrayersAsync.error;
+    if (failure != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(UserFacingError.forLoad(
+          failure,
+          what: l10n(context).navPrayers.toLowerCase(),
+        )),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+
+    final allPrayers = allPrayersAsync.valueOrNull ?? <PrayerModel>[];
+    final groupPrayers = groupPrayersAsync.valueOrNull ?? [];
     final existingPrayerIds =
         groupPrayers.map((gp) => gp.prayerId).toSet();
 
@@ -864,8 +947,8 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
     if (available.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('All your prayers are already in this group'),
+          SnackBar(
+            content: Text(l10n(context).allYourPrayersAreAlreadyInThisGroup),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -874,6 +957,9 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
     }
 
     final selected = await showModalBottomSheet<PrayerModel>(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -894,7 +980,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Select a Prayer',
+                          l10n(context).selectAPrayer,
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium
@@ -902,6 +988,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                         ),
                       ),
                       IconButton(
+                        tooltip: l10n(context).close,
                         icon: const Icon(Icons.close),
                         onPressed: () => Navigator.pop(context),
                       ),
@@ -918,8 +1005,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                       return ListTile(
                         leading: Icon(
                           Icons.volunteer_activism,
-                          color: AppTheme.teal
-                              .withValues(alpha: 0.7),
+                          color: context.accentInk(AppTheme.teal),
                         ),
                         title: Text(
                           prayer.title,
@@ -929,13 +1015,13 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
                         subtitle: Text(
                           prayer.status.displayName,
                           style: TextStyle(
-                            fontSize: 12,
-                            color: _statusColor(prayer.status),
+                            fontSize: 13,
+                            color: _statusInk(prayer.status),
                           ),
                         ),
-                        trailing: const Icon(
+                        trailing: Icon(
                             Icons.add_circle_outline,
-                            color: AppTheme.teal),
+                            color: context.accentInk(AppTheme.teal)),
                         onTap: () => Navigator.pop(context, prayer),
                       );
                     },
@@ -953,6 +1039,8 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
     }
   }
 
+  /// The colour that tints a status chip. Correct as the raw brand value —
+  /// a tint of the brand hue is what it is for.
   Color _statusColor(PrayerStatus status) {
     return switch (status) {
       PrayerStatus.active => AppTheme.brandBlue,
@@ -960,6 +1048,16 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
       PrayerStatus.archived => AppTheme.mutedGrey,
     };
   }
+
+  /// The colour that writes a status, readable on that tint in both themes.
+  ///
+  /// Archived is not a brand accent and has no tuned pair, so accentInk hands
+  /// mutedGrey straight back — 2.36:1 on its own light tint, which is what the
+  /// archived label measured. The per-theme muted text colour is the right one
+  /// for a deliberately quiet status.
+  Color _statusInk(PrayerStatus status) => status == PrayerStatus.archived
+      ? context.mutedText
+      : context.accentInk(_statusColor(status));
 
   Future<void> _addPrayerToGroup(String prayerId) async {
     try {
@@ -969,11 +1067,14 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
         prayerId: prayerId,
       );
       ref.invalidate(groupPrayersProvider(widget.groupId));
+      // The feed is a second view of these rows; without this it keeps
+      // showing the old state until someone pulls to refresh.
+      ref.invalidate(groupFeedProvider(widget.groupId));
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Prayer added to group'),
+          SnackBar(
+            content: Text(l10n(context).prayerAddedToGroup),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -982,7 +1083,7 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to add prayer: $e'),
+            content: Text(UserFacingError.message(e, action: 'add prayer')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1000,15 +1101,19 @@ class _PrayersTabState extends ConsumerState<_PrayersTab> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
+        // The raw brand colour is right for the tint behind the label; the
+        // label itself needs the tuned one. brandBlue on its own 10% tint
+        // measures 3.54:1 on the dark ground, under the 4.5:1 text minimum —
+        // and the badge is the only thing marking a prayer active.
         color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: color,
+          color: _statusInk(status),
         ),
       ),
     );
@@ -1049,7 +1154,7 @@ class _StatChip extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: color.withValues(alpha: 0.8),
               ),
@@ -1079,10 +1184,13 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
 
     return announcementsAsync.when(
       loading: () => const Column(children: [FeedItemSkeleton(), FeedItemSkeleton(), FeedItemSkeleton()]),
-      error: (error, stack) => Center(child: Text('Error: $error')),
+      error: (error, stack) => Center(child: Text(UserFacingError.forLoad(error))),
       data: (announcements) {
-        final authService = ref.read(authServiceProvider);
-        final userId = authService.currentUserId ?? '';
+        // currentUserIdProvider, not authService: it is what the hundred-odd other
+        // call sites read and what the prayers tab decides the same permission
+        // from. Two sources would let the two tabs disagree about who may remove
+        // one person's post.
+        final userId = ref.watch(currentUserIdProvider);
 
         final canManage = membersAsync.whenOrNull(
               data: (members) {
@@ -1112,14 +1220,14 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(Icons.campaign_outlined,
-                          size: 48, color: Colors.grey.shade400),
+                          size: 48, color: context.hintText),
                       const SizedBox(height: 16),
                       Text(
-                        'No announcements',
+                        l10n(context).noAnnouncements,
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w500,
-                          color: Colors.grey.shade600,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -1134,16 +1242,24 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
                   final announcement = sorted[index];
                   return AnnouncementCard(
                     announcement: announcement,
-                    canEdit: canManage,
+                    // The author may correct their own words; an admin may take down an
+                    // inappropriate post but not rewrite it; pinning is the group's own
+                    // curation and stays with whoever manages it.
+                    canEdit: announcement.authorUserId == userId,
+                    canDelete: announcement.authorUserId == userId || canManage,
+                    canPin: canManage,
                     onEdit: () =>
-                        _editAnnouncement(announcement.id, announcement.title, announcement.content),
+                        editGroupAnnouncement(context, ref, widget.groupId,
+                          announcement.id, announcement.title,
+                          announcement.content),
                     onTogglePin: () =>
                         _togglePin(announcement.id, !announcement.pinned),
-                    onDelete: () => _deleteAnnouncement(announcement.id),
+                    onDelete: () => deleteGroupAnnouncement(
+                          context, ref, widget.groupId, announcement.id),
                   );
                 },
               ),
-            if (canManage)
+            if (canManage && !ref.watch(groupIsReadOnlyProvider(widget.groupId)))
               Positioned(
                 bottom: 16,
                 right: 16,
@@ -1151,7 +1267,7 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
                   heroTag: 'add_announcement',
                   onPressed: _createAnnouncement,
                   backgroundColor: AppTheme.teal,
-                  child: const Icon(Icons.add, color: Colors.white),
+                  child: Icon(Icons.add, color: AppTheme.onAccent(AppTheme.teal)),
                 ),
               ),
           ],
@@ -1167,14 +1283,14 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('New Announcement'),
+        title: Text(l10n(context).newAnnouncement),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: titleController,
               decoration: InputDecoration(
-                labelText: 'Title',
+                labelText: l10n(context).title,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
@@ -1186,7 +1302,7 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
               controller: contentController,
               maxLines: 4,
               decoration: InputDecoration(
-                labelText: 'Content (optional)',
+                labelText: l10n(context).contentOptional,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
@@ -1198,11 +1314,11 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Post'),
+            child: Text(l10n(context).post),
           ),
         ],
       ),
@@ -1229,90 +1345,14 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
         content: contentController.text.trim(),
       );
       ref.invalidate(groupAnnouncementsProvider(widget.groupId));
+      // The feed is a second view of these rows; without this it keeps
+      // showing the old state until someone pulls to refresh.
+      ref.invalidate(groupFeedProvider(widget.groupId));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to create announcement: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      titleController.dispose();
-      contentController.dispose();
-    }
-  }
-
-  Future<void> _editAnnouncement(
-      String id, String currentTitle, String currentContent) async {
-    final titleController = TextEditingController(text: currentTitle);
-    final contentController = TextEditingController(text: currentContent);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit Announcement'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleController,
-              decoration: InputDecoration(
-                labelText: 'Title',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: contentController,
-              maxLines: 4,
-              decoration: InputDecoration(
-                labelText: 'Content',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) {
-      titleController.dispose();
-      contentController.dispose();
-      return;
-    }
-
-    try {
-      final api = ref.read(groupContentApiServiceProvider);
-      await api.updateAnnouncement(
-        groupId: widget.groupId,
-        announcementId: id,
-        title: titleController.text.trim(),
-        content: contentController.text.trim(),
-      );
-      ref.invalidate(groupAnnouncementsProvider(widget.groupId));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to update: $e'),
+            content: Text(UserFacingError.message(e, action: 'create announcement')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1332,11 +1372,14 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
         pinned: pinned,
       );
       ref.invalidate(groupAnnouncementsProvider(widget.groupId));
+      // The feed is a second view of these rows; without this it keeps
+      // showing the old state until someone pulls to refresh.
+      ref.invalidate(groupFeedProvider(widget.groupId));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to update: $e'),
+            content: Text(UserFacingError.message(e, action: 'update')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1344,46 +1387,12 @@ class _AnnouncementsTabState extends ConsumerState<_AnnouncementsTab> {
     }
   }
 
-  Future<void> _deleteAnnouncement(String id) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Announcement'),
-        content: const Text('Are you sure you want to delete this announcement?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
+  /// Un-shares a prayer from the group.
+  ///
+  /// Worded as removal, not deletion: this drops the group's copy of the
+  /// share and the prayer itself stays in the author's own list. Calling it
+  /// "delete" would read as destroying the prayer.
 
-    if (confirmed != true) return;
-
-    try {
-      final api = ref.read(groupContentApiServiceProvider);
-      await api.deleteAnnouncement(
-        groupId: widget.groupId,
-        announcementId: id,
-      );
-      ref.invalidate(groupAnnouncementsProvider(widget.groupId));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to delete: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
 }
 
 /// Members tab showing group members list
@@ -1398,21 +1407,21 @@ class _MembersTab extends ConsumerWidget {
     return membersAsync.when(
       loading: () => const Column(
           children: [ListTileSkeleton(), ListTileSkeleton(), ListTileSkeleton()]),
-      error: (error, _) => Center(child: Text('Error: $error')),
+      error: (error, _) => Center(child: Text(UserFacingError.forLoad(error))),
       data: (members) {
         if (members.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.people_outline, size: 48, color: Colors.grey.shade400),
+                Icon(Icons.people_outline, size: 48, color: context.hintText),
                 const SizedBox(height: 16),
                 Text(
-                  'No members yet',
+                  l10n(context).noMembersYet,
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w500,
-                    color: Colors.grey.shade600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -1447,10 +1456,10 @@ class _MembersTab extends ConsumerWidget {
                         AppTheme.teal.withValues(alpha: 0.1),
                     child: Text(
                       initial,
-                      style: const TextStyle(
-                        fontSize: 14,
+                      style: TextStyle(
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
-                        color: AppTheme.teal,
+                        color: context.accentInk(AppTheme.teal),
                       ),
                     ),
                   ),
@@ -1462,15 +1471,15 @@ class _MembersTab extends ConsumerWidget {
                         Text(
                           displayName,
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 16,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
                           '@${member.memberUsername}',
                           style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade600,
+                            fontSize: 13,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -1482,17 +1491,17 @@ class _MembersTab extends ConsumerWidget {
                     decoration: BoxDecoration(
                       color: member.isAdmin
                           ? AppTheme.teal.withValues(alpha: 0.1)
-                          : Colors.grey.shade100,
+                          : context.subtleFill,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       member.role.displayName,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: member.isAdmin
-                            ? AppTheme.teal
-                            : Colors.grey.shade600,
+                            ? context.accentInk(AppTheme.teal)
+                            : context.mutedText,
                       ),
                     ),
                   ),
@@ -1544,10 +1553,10 @@ class _InfoTab extends ConsumerWidget {
                               .withValues(alpha: 0.1),
                           child: Text(
                             group.initials,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
-                              color: AppTheme.teal,
+                              color: context.accentInk(AppTheme.teal),
                             ),
                           ),
                         ),
@@ -1568,14 +1577,14 @@ class _InfoTab extends ConsumerWidget {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: Colors.grey.shade100,
+                                  color: context.subtleFill,
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
                                   group.groupType.displayName,
                                   style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey.shade600,
+                                    fontSize: 13,
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ),
@@ -1584,14 +1593,14 @@ class _InfoTab extends ConsumerWidget {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 8, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: Colors.grey.shade100,
+                                  color: context.subtleFill,
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
                                   group.joinPolicy.displayName,
                                   style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey.shade600,
+                                    fontSize: 13,
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ),
@@ -1605,8 +1614,8 @@ class _InfoTab extends ConsumerWidget {
                       Text(
                         group.description,
                         style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade700,
+                          fontSize: 16,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                           height: 1.4,
                         ),
                       ),
@@ -1620,8 +1629,8 @@ class _InfoTab extends ConsumerWidget {
           const SizedBox(height: 24),
 
           // Members section
-          const Text(
-            'Members',
+          Text(
+            l10n(context).members,
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.bold,
@@ -1630,7 +1639,7 @@ class _InfoTab extends ConsumerWidget {
           const SizedBox(height: 12),
           membersAsync.when(
             loading: () => const Column(children: [ListTileSkeleton(), ListTileSkeleton(), ListTileSkeleton()]),
-            error: (error, stack) => Text('Error: $error'),
+            error: (error, stack) => Text(UserFacingError.forLoad(error)),
             data: (members) {
               return Column(
                 children: members.map((member) {
@@ -1656,10 +1665,10 @@ class _InfoTab extends ConsumerWidget {
                               .withValues(alpha: 0.1),
                           child: Text(
                             initial,
-                            style: const TextStyle(
-                              fontSize: 14,
+                            style: TextStyle(
+                              fontSize: 16,
                               fontWeight: FontWeight.bold,
-                              color: AppTheme.teal,
+                              color: context.accentInk(AppTheme.teal),
                             ),
                           ),
                         ),
@@ -1671,15 +1680,15 @@ class _InfoTab extends ConsumerWidget {
                               Text(
                                 displayName,
                                 style: const TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 16,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                               Text(
                                 '@${member.memberUsername}',
                                 style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade600,
+                                  fontSize: 13,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -1692,17 +1701,17 @@ class _InfoTab extends ConsumerWidget {
                             color: member.isAdmin
                                 ? AppTheme.teal
                                     .withValues(alpha: 0.1)
-                                : Colors.grey.shade100,
+                                : context.subtleFill,
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
                             member.role.displayName,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: FontWeight.w600,
                               color: member.isAdmin
-                                  ? AppTheme.teal
-                                  : Colors.grey.shade600,
+                                  ? context.accentInk(AppTheme.teal)
+                                  : context.mutedText,
                             ),
                           ),
                         ),
@@ -1719,6 +1728,26 @@ class _InfoTab extends ConsumerWidget {
             error: (_, _) => const SizedBox.shrink(),
             data: (members) {
               final currentUserId = ref.watch(currentUserIdProvider);
+              final readOnly = ref.watch(groupIsReadOnlyProvider(groupId));
+
+              // Someone who left is not on the roster, so isMember is false
+              // for them — but they are still here, reading. They get the one
+              // action left to them: dropping the copy they kept.
+              if (readOnly) {
+                return SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _dropKeptGroup(context, ref, groupId),
+                    icon: const Icon(Icons.delete_outline),
+                    label: Text(l10n(context).removeFromMyList),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: context.dangerText,
+                      side: BorderSide(color: context.dangerText),
+                    ),
+                  ),
+                );
+              }
+
               final isMember =
                   members.any((m) => m.memberUserId == currentUserId);
               if (!isMember) return const SizedBox.shrink();
@@ -1729,10 +1758,10 @@ class _InfoTab extends ConsumerWidget {
                   onPressed: () =>
                       _confirmLeaveGroup(context, ref, groupId, currentUserId),
                   icon: const Icon(Icons.exit_to_app),
-                  label: const Text('Leave Group'),
+                  label: Text(l10n(context).leaveGroup),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red.shade700,
-                    side: BorderSide(color: Colors.red.shade200),
+                    foregroundColor: context.dangerText,
+                    side: BorderSide(color: context.dangerText),
                   ),
                 ),
               );
@@ -1743,41 +1772,110 @@ class _InfoTab extends ConsumerWidget {
     );
   }
 
+  /// Drops a group that was kept only to read.
+  ///
+  /// The counterpart to keeping it. Without this a kept group would be
+  /// permanent — a worse trap than the one this whole change removes.
+  Future<void> _dropKeptGroup(
+    BuildContext context,
+    WidgetRef ref,
+    String groupId,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n(context).removeFromMyList),
+        content: Text(l10n(context).thisGroupWillNoLongerAppearInYourList),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l10n(context).actionCancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: context.dangerText),
+            child: Text(l10n(context).remove),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await ref
+          .read(groupsApiServiceProvider)
+          .leaveGroup(groupId, keepReadOnly: false);
+      ref.invalidate(groupsListProvider);
+      ref.invalidate(groupCountProvider);
+      if (context.mounted) {
+        context.pop();
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(UserFacingError.message(e, action: 'remove group')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  /// Leaves the group, having settled the two things the server needs to know:
+  /// who inherits it, and whether to keep it.
+  ///
+  /// Keeping it is the default. People leave groups they still want to refer
+  /// back to, and the kept copy is read-only — the group stays in their list
+  /// and nothing in it can be changed. Not keeping it drops the group from
+  /// their list, which is what leaving used to do and all it could do.
   Future<void> _confirmLeaveGroup(
     BuildContext context,
     WidgetRef ref,
     String groupId,
     String currentUserId,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Leave Group'),
-        content: const Text('Are you sure you want to leave this group?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('Leave'),
-          ),
-        ],
-      ),
-    );
+    final members = ref.read(groupMembersProvider(groupId)).valueOrNull;
+    // Null means the roster has not been read. Rather than guess at who is in
+    // charge, let the server decide and answer with SUCCESSOR_REQUIRED if the
+    // guess was wrong — the alternative is silently skipping the question.
+    final me = members?.where((m) => m.memberUserId == currentUserId).firstOrNull;
+    final others = members?.where((m) => m.memberUserId != currentUserId).toList();
+    final lastAdmin = me != null &&
+        me.isAdmin &&
+        others != null &&
+        !others.any((m) => m.isAdmin);
 
-    if (confirmed != true) return;
+    // Only asked when there is a real choice. With one other member the server
+    // promotes them unprompted, and with none there is nobody to ask about.
+    String? successorId;
+    if (lastAdmin && others.length > 1) {
+      successorId = await ChooseSuccessorDialog.show(context, others);
+      if (successorId == null) return; // backing out cancels the departure
+      if (!context.mounted) return;
+    }
+
+    final keep = await _LeaveGroupDialog.show(context);
+    if (keep == null) return;
 
     try {
-      await ref.read(groupsApiServiceProvider).leaveGroup(groupId);
+      await ref.read(groupsApiServiceProvider).leaveGroup(
+            groupId,
+            keepReadOnly: keep,
+            successorMemberId: successorId,
+          );
       ref.invalidate(groupsListProvider);
       ref.invalidate(groupCountProvider);
+      // The two the old code forgot: without them the screen behind keeps the
+      // roster and the group it had before the departure.
+      ref.invalidate(groupMembersProvider(groupId));
+      ref.invalidate(groupByIdProvider(groupId));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('You left the group'),
+          SnackBar(
+            content: Text(keep
+                ? l10n(context).youLeftTheGroupItIsNowReadOnly
+                : l10n(context).youLeftTheGroup),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1787,7 +1885,7 @@ class _InfoTab extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to leave group: $e'),
+            content: Text(UserFacingError.message(e, action: 'leave group')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -1806,6 +1904,20 @@ class _FeedTab extends ConsumerWidget {
     final feedAsync = ref.watch(groupFeedProvider(groupId));
     final theme = Theme.of(context);
 
+    // The feed carries user ids, not names. Members are the only place a name
+    // lives, so resolve through them — and hold the map as null until they
+    // have actually been read, because a half-loaded map would relabel a
+    // known author as unknown.
+    final members = ref.watch(groupMembersProvider(groupId)).valueOrNull;
+    final namesById = members == null
+        ? null
+        : <String, String>{
+            for (final m in members)
+              m.memberUserId: m.memberDisplayName.trim().isNotEmpty
+                  ? m.memberDisplayName
+                  : m.memberUsername,
+          };
+
     return feedAsync.when(
       loading: () => const Column(
         children: [
@@ -1820,13 +1932,13 @@ class _FeedTab extends ConsumerWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.error_outline, size: 48, color: Colors.grey.shade400),
+              Icon(Icons.error_outline, size: 48, color: context.hintText),
               const SizedBox(height: 16),
-              Text('Could not load feed', style: TextStyle(color: Colors.grey.shade600)),
+              Text(l10n(context).couldNotLoadFeed, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => ref.invalidate(groupFeedProvider(groupId)),
-                child: const Text('Retry'),
+                child: Text(l10n(context).retry),
               ),
             ],
           ),
@@ -1840,20 +1952,20 @@ class _FeedTab extends ConsumerWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.dynamic_feed_outlined, size: 48, color: Colors.grey.shade400),
+                  Icon(Icons.dynamic_feed_outlined, size: 48, color: context.hintText),
                   const SizedBox(height: 16),
                   Text(
-                    'No activity yet',
+                    l10n(context).noActivityYet,
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w500,
-                      color: Colors.grey.shade600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Shared prayers and announcements will appear here',
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+                    l10n(context).sharedPrayersAndAnnouncementsWillAppearHere,
+                    style: TextStyle(fontSize: 14, color: context.mutedText),
                     textAlign: TextAlign.center,
                   ),
                 ],
@@ -1867,7 +1979,19 @@ class _FeedTab extends ConsumerWidget {
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             itemCount: items.length,
-            itemBuilder: (context, index) => _FeedItemCard(item: items[index], theme: theme),
+            itemBuilder: (context, index) {
+              final item = items[index];
+              // No actions here. The feed is a record of what happened; an
+              // announcement is managed on its own tab and a shared prayer on
+              // the prayers tab, so there is one place that decides who may
+              // change a thing rather than two.
+              return _FeedItemCard(
+                item: item,
+                theme: theme,
+                authorName:
+                    item.userId == null ? null : namesById?[item.userId!],
+              );
+            },
           ),
         );
       },
@@ -1879,7 +2003,17 @@ class _FeedItemCard extends StatelessWidget {
   final GroupFeedItem item;
   final ThemeData theme;
 
-  const _FeedItemCard({required this.item, required this.theme});
+  /// The author's name, or null when it is not known — either the members
+  /// have not been read yet or the author has left the group. Null means the
+  /// byline is omitted; it never falls back to printing the user id, which is
+  /// what this card used to show.
+  final String? authorName;
+
+  const _FeedItemCard({
+    required this.item,
+    required this.theme,
+    required this.authorName,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1891,11 +2025,11 @@ class _FeedItemCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: theme.dividerColor.withValues(alpha: 0.5)),
       ),
-      child: item.isPrayer ? _buildPrayerItem() : _buildAnnouncementItem(),
+      child: item.isPrayer ? _buildPrayerItem(context) : _buildAnnouncementItem(context),
     );
   }
 
-  Widget _buildPrayerItem() {
+  Widget _buildPrayerItem(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1905,7 +2039,7 @@ class _FeedItemCard extends StatelessWidget {
             color: AppTheme.teal.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: const Icon(Icons.volunteer_activism, size: 18, color: AppTheme.teal),
+          child: Icon(Icons.volunteer_activism, size: 18, color: context.accentInk(AppTheme.teal)),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -1913,25 +2047,25 @@ class _FeedItemCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Prayer shared',
+                l10n(context).prayerShared,
                 style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
               ),
-              if (item.userId != null) ...[
+              if (authorName != null) ...[
                 const SizedBox(height: 2),
                 Text(
-                  'by ${item.userId}',
-                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey.shade600),
+                  'by $authorName',
+                  style: theme.textTheme.bodySmall?.copyWith(color: context.mutedText),
                 ),
               ],
             ],
           ),
         ),
-        _timestamp(item.createdAt),
+        _timestamp(context, item.createdAt),
       ],
     );
   }
 
-  Widget _buildAnnouncementItem() {
+  Widget _buildAnnouncementItem(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1944,7 +2078,7 @@ class _FeedItemCard extends StatelessWidget {
           child: Icon(
             item.pinned == true ? Icons.push_pin : Icons.campaign_outlined,
             size: 18,
-            color: AppTheme.brandPurple,
+            color: context.accentInk(AppTheme.brandPurple),
           ),
         ),
         const SizedBox(width: 12),
@@ -1962,7 +2096,7 @@ class _FeedItemCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   item.content!,
-                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey.shade700),
+                  style: theme.textTheme.bodySmall?.copyWith(color: context.mutedText),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1971,18 +2105,18 @@ class _FeedItemCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   'by @${item.authorUsername}',
-                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey.shade500),
+                  style: theme.textTheme.bodySmall?.copyWith(color: context.mutedText),
                 ),
               ],
             ],
           ),
         ),
-        _timestamp(item.createdAt),
+        _timestamp(context, item.createdAt),
       ],
     );
   }
 
-  Widget _timestamp(int createdAt) {
+  Widget _timestamp(BuildContext context, int createdAt) {
     final dt = DateTime.fromMillisecondsSinceEpoch(createdAt);
     final now = DateTime.now();
     final diff = now.difference(dt);
@@ -1996,7 +2130,247 @@ class _FeedItemCard extends StatelessWidget {
     }
     return Text(
       label,
-      style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+      style: TextStyle(fontSize: 12, color: context.mutedText),
+    );
+  }
+}
+
+
+// ─── Actions shared by the Announcements tab and the Feed ────────────────────
+//
+// Top-level rather than methods on the announcements tab: the feed shows the
+// same rows and needs the same three actions, and a second copy of these
+// dialogs is how the two views would start disagreeing about what 'delete'
+// asks and what it invalidates.
+
+Future<void> editGroupAnnouncement(
+  BuildContext context, WidgetRef ref, String groupId,
+    String id, String currentTitle, String currentContent) async {
+  final titleController = TextEditingController(text: currentTitle);
+  final contentController = TextEditingController(text: currentContent);
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(l10n(context).editAnnouncement),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: titleController,
+            decoration: InputDecoration(
+              labelText: l10n(context).title,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: contentController,
+            maxLines: 4,
+            decoration: InputDecoration(
+              labelText: l10n(context).content,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(l10n(context).actionCancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(l10n(context).actionSave),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true) {
+    titleController.dispose();
+    contentController.dispose();
+    return;
+  }
+
+  try {
+    final api = ref.read(groupContentApiServiceProvider);
+    await api.updateAnnouncement(
+      groupId: groupId,
+      announcementId: id,
+      title: titleController.text.trim(),
+      content: contentController.text.trim(),
+    );
+    ref.invalidate(groupAnnouncementsProvider(groupId));
+    // The feed is a second view of these rows; without this it keeps
+    // showing the old state until someone pulls to refresh.
+    ref.invalidate(groupFeedProvider(groupId));
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(UserFacingError.message(e, action: 'update')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  } finally {
+    titleController.dispose();
+    contentController.dispose();
+  }
+}
+
+Future<void> removePrayerFromGroup(
+  BuildContext context, WidgetRef ref, String groupId,String groupPrayerId) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(l10n(context).removePrayerFromGroup),
+      content:
+          Text(l10n(context).removeThisPrayerFromTheGroupItStaysInYourOwnList),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(l10n(context).actionCancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: TextButton.styleFrom(foregroundColor: context.dangerText),
+          child: Text(l10n(context).remove),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true) return;
+
+  try {
+    final api = ref.read(groupContentApiServiceProvider);
+    await api.removeGroupPrayer(
+      groupId: groupId,
+      groupPrayerId: groupPrayerId,
+    );
+    ref.invalidate(groupPrayersProvider(groupId));
+    ref.invalidate(groupFeedProvider(groupId));
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content:
+            Text(UserFacingError.message(e, action: 'remove that prayer')),
+      ));
+    }
+  }
+}
+
+Future<void> deleteGroupAnnouncement(
+  BuildContext context, WidgetRef ref, String groupId,String id) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(l10n(context).deleteAnnouncement),
+      content: Text(l10n(context).areYouSureYouWantToDeleteThisAnnouncement),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(l10n(context).actionCancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: TextButton.styleFrom(foregroundColor: context.dangerText),
+          child: Text(l10n(context).actionDelete),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true) return;
+
+  try {
+    final api = ref.read(groupContentApiServiceProvider);
+    await api.deleteAnnouncement(
+      groupId: groupId,
+      announcementId: id,
+    );
+    ref.invalidate(groupAnnouncementsProvider(groupId));
+    // The feed is a second view of the same rows; without this the
+    // deleted announcement stays on screen in the Feed tab.
+    ref.invalidate(groupFeedProvider(groupId));
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(UserFacingError.message(e, action: 'delete')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+}
+
+/// Asks what to leave behind.
+///
+/// Keeping is offered first and selected by default because it is the
+/// recoverable choice: a kept group can still be dropped later, while a dropped
+/// one is gone from the list for good.
+class _LeaveGroupDialog extends StatefulWidget {
+  const _LeaveGroupDialog();
+
+  /// Returns true to keep the group as read-only, false to drop it, or null if
+  /// the person changed their mind about leaving at all.
+  static Future<bool?> show(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => const _LeaveGroupDialog(),
+    );
+  }
+
+  @override
+  State<_LeaveGroupDialog> createState() => _LeaveGroupDialogState();
+}
+
+class _LeaveGroupDialogState extends State<_LeaveGroupDialog> {
+  bool _keep = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(l10n(context).leaveGroup),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n(context).areYouSureYouWantToLeaveThisGroup),
+          const SizedBox(height: AppTheme.spacing12),
+          CheckboxListTile(
+            value: _keep,
+            onChanged: (value) => setState(() => _keep = value ?? true),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(l10n(context).keepThisGroupToReadIt),
+            subtitle: Text(
+              l10n(context).keptGroupsAreReadOnly,
+              style: TextStyle(color: context.mutedText, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(l10n(context).actionCancel),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _keep),
+          style: TextButton.styleFrom(foregroundColor: context.dangerText),
+          child: Text(l10n(context).leave),
+        ),
+      ],
     );
   }
 }

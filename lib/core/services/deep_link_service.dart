@@ -4,6 +4,8 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 
+import '../navigation/external_links.dart';
+
 /// Handles incoming deep links (App Links / Universal Links) and routes them
 /// through GoRouter. Supports both cold-start (initial link) and warm-start
 /// (link received while app is running).
@@ -17,6 +19,9 @@ class DeepLinkService {
 
   /// The deep link host that the app handles.
   static const String deepLinkHost = 'selahapp.in';
+
+  /// Custom scheme: `selah://selahapp.in/social/share/<code>`.
+  static const String customScheme = 'selah';
 
   /// Initialize the service: check for an initial link and listen for
   /// subsequent links while the app is in the foreground.
@@ -53,11 +58,10 @@ class DeepLinkService {
 
   /// Convert an incoming URI to an in-app path and navigate via GoRouter.
   void _handleUri(Uri uri) {
-    final path = uriToAppPath(uri);
-    if (path != null) {
-      debugPrint('DeepLinkService: Navigating to $path');
-      _router.go(path);
-    }
+    final path = ExternalLinks.open(uri, toRouter: false);
+    if (path == null) return;
+    debugPrint('DeepLinkService: Navigating to $path');
+    _router.go(path);
   }
 
   /// Maps an external deep link URI to an in-app GoRouter path.
@@ -67,10 +71,14 @@ class DeepLinkService {
   /// Special case: Bible links use path-based format externally
   /// (`/bible/1/3?t=KJV&v=16`) but query-param format internally
   /// (`/bible/chapter?bookId=1&chapter=3&translation=KJV&verse=16`).
-  @visibleForTesting
   static String? uriToAppPath(Uri uri) {
-    // Only handle HTTPS links for our domain.
-    if (uri.scheme != 'https' || uri.host != deepLinkHost) return null;
+    // HTTPS links for our domain (App Links), or the custom `selah://` scheme
+    // the web page's "Open in Selah app" button uses. The custom scheme needs
+    // no domain verification, so it works before assetlinks.json is set up.
+    final isAppLink = uri.scheme == 'https' && uri.host == deepLinkHost;
+    final isCustomScheme =
+        uri.scheme == customScheme && uri.host == deepLinkHost;
+    if (!isAppLink && !isCustomScheme) return null;
 
     final segments = uri.pathSegments;
     if (segments.isEmpty) return null;
@@ -82,13 +90,22 @@ class DeepLinkService {
       final chapter = int.tryParse(segments[2]);
       if (bookId == null || chapter == null) return null;
 
-      final translation = uri.queryParameters['t'] ?? 'KJV';
+      // Built with Uri, not string concatenation. The translation is the one
+      // value here that is not parsed into a number, and interpolating it let
+      // a crafted link smuggle in extra parameters: `?t=KJV%26verse=999`
+      // became `…&translation=KJV&verse=999`, a parameter the link's author
+      // never wrote. Uri percent-encodes it instead.
       final verseStr = uri.queryParameters['v'];
       final verse = verseStr != null ? int.tryParse(verseStr) : null;
-      var path = '/bible/chapter?bookId=$bookId&chapter=$chapter'
-          '&translation=$translation';
-      if (verse != null && verse > 0) path += '&verse=$verse';
-      return path;
+      return Uri(
+        path: '/bible/chapter',
+        queryParameters: <String, String>{
+          'bookId': '$bookId',
+          'chapter': '$chapter',
+          'translation': uri.queryParameters['t'] ?? 'KJV',
+          if (verse != null && verse > 0) 'verse': '$verse',
+        },
+      ).toString();
     }
 
     // All other paths map directly: the external URL path matches the

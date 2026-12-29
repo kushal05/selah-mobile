@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/models/memory_verse.dart';
 import '../providers/memory_verse_providers.dart';
+import '../../../../core/providers/motion_preferences.dart';
+import '../../../../l10n/l10n.dart';
 
 /// Card-flip review session. Loads the due cards once on entry; each
 /// rating advances to the next card and persists the updated schedule.
@@ -17,6 +19,11 @@ class MemorizationReviewScreen extends ConsumerStatefulWidget {
 class _MemorizationReviewScreenState
     extends ConsumerState<MemorizationReviewScreen> {
   List<MemoryVerse>? _queue;
+
+  /// Set when the queue could not be read. Without it a failed load left
+  /// `_queue` null, which the build reads as "still loading" — so the spinner
+  /// turned forever and the screen never said why.
+  bool _loadFailed = false;
   int _index = 0;
   bool _revealed = false;
   int _correctCount = 0;
@@ -28,10 +35,17 @@ class _MemorizationReviewScreenState
   }
 
   Future<void> _load() async {
-    final due =
-        await ref.read(memoryVerseRepositoryProvider).getDue();
-    if (!mounted) return;
-    setState(() => _queue = due);
+    try {
+      final due = await ref.read(memoryVerseRepositoryProvider).getDue();
+      if (!mounted) return;
+      setState(() {
+        _queue = due;
+        _loadFailed = false;
+      });
+    } catch (e) {
+      debugPrint('Could not load the review queue: $e');
+      if (mounted) setState(() => _loadFailed = true);
+    }
   }
 
   Future<void> _rate(ReviewQuality quality) async {
@@ -39,7 +53,22 @@ class _MemorizationReviewScreenState
     if (queue == null || _index >= queue.length) return;
     final current = queue[_index];
     final updated = SpacedRepetitionScheduler.review(current, quality);
-    await ref.read(memoryVerseRepositoryProvider).upsert(updated);
+    try {
+      await ref.read(memoryVerseRepositoryProvider).upsert(updated);
+    } catch (e) {
+      // Deliberately does not advance: the new schedule was not written, so
+      // moving on would lose the review silently. Before this, a failed write
+      // threw past the setState and the card simply did not move — a rating
+      // button that appeared to do nothing at all.
+      debugPrint('Could not save the review: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(l10n(context).couldNotSaveReview),
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+      return;
+    }
 
     if (!mounted) return;
     setState(() {
@@ -57,11 +86,30 @@ class _MemorizationReviewScreenState
     final queue = _queue;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Review')),
-      body: queue == null
-          ? const Center(child: CircularProgressIndicator())
-          : queue.isEmpty
-              ? _AllDone(message: 'No cards are due right now.')
+      appBar: AppBar(title: Text(l10n(context).review)),
+      body: _loadFailed
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(l10n(context).couldNotLoadReviewCards,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium),
+                  const SizedBox(height: 12),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      setState(() => _loadFailed = false);
+                      _load();
+                    },
+                    child: Text(l10n(context).tryAgain),
+                  ),
+                ],
+              ),
+            )
+          : queue == null
+              ? const Center(child: CircularProgressIndicator())
+              : queue.isEmpty
+              ? _AllDone(message: l10n(context).noCardsAreDueRightNow)
               : _index >= queue.length
                   ? _AllDone(
                       message:
@@ -101,7 +149,7 @@ class _MemorizationReviewScreenState
                               style: ElevatedButton.styleFrom(
                                 minimumSize: const Size.fromHeight(48),
                               ),
-                              child: const Text('Show verse'),
+                              child: Text(l10n(context).showVerse),
                             )
                           else
                             _RatingRow(onRate: _rate),
@@ -126,7 +174,9 @@ class _Card extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      child: GestureDetector(
       onTap: onTap,
       child: Card(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -154,7 +204,7 @@ class _Card extends StatelessWidget {
                 ),
               const SizedBox(height: 24),
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
+                duration: context.motion(const Duration(milliseconds: 220)),
                 child: revealed
                     ? Text(
                         verse.text,
@@ -176,6 +226,7 @@ class _Card extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -191,28 +242,28 @@ class _RatingRow extends StatelessWidget {
         Expanded(
           child: OutlinedButton(
             onPressed: () => onRate(ReviewQuality.again),
-            child: const Text('Again'),
+            child: Text(l10n(context).again),
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: OutlinedButton(
             onPressed: () => onRate(ReviewQuality.hard),
-            child: const Text('Hard'),
+            child: Text(l10n(context).hard),
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: ElevatedButton(
             onPressed: () => onRate(ReviewQuality.good),
-            child: const Text('Good'),
+            child: Text(l10n(context).good),
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: ElevatedButton(
             onPressed: () => onRate(ReviewQuality.easy),
-            child: const Text('Easy'),
+            child: Text(l10n(context).easy),
           ),
         ),
       ],

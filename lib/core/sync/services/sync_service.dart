@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:drift/drift.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../database/services/note_block_fts_service.dart';
 import '../../database/sync_database.dart';
@@ -93,11 +94,11 @@ class SyncService {
     required AuthService authService,
     required ApiInterceptor interceptor,
     required NoteBlockFtsService ftsService,
-  })  : _db = db,
-        _config = config,
-        _authService = authService,
-        _interceptor = interceptor,
-        _ftsService = ftsService;
+  }) : _db = db,
+       _config = config,
+       _authService = authService,
+       _interceptor = interceptor,
+       _ftsService = ftsService;
 
   /// Initialize the sync service
   Future<void> initialize() async {
@@ -139,6 +140,10 @@ class SyncService {
       },
     );
 
+    // Read connectivity before subscribing — the change stream says nothing
+    // about the state the app started in.
+    await _seedConnectivity();
+
     // Listen for connectivity changes
     _setupConnectivityListener();
 
@@ -149,13 +154,15 @@ class SyncService {
     // Listens only for INSERTs so that marking entries synced (UPDATE)
     // or garbage collection (DELETE) won't trigger unnecessary cycles.
     _oplogSubscription = _db
-        .tableUpdates(TableUpdateQuery.onTable(
-          _db.oplog,
-          limitUpdateKind: UpdateKind.insert,
-        ))
+        .tableUpdates(
+          TableUpdateQuery.onTable(
+            _db.oplog,
+            limitUpdateKind: UpdateKind.insert,
+          ),
+        )
         .listen((_) {
-      _debouncedSync();
-    });
+          _debouncedSync();
+        });
 
     _isInitialized = true;
     SyncLogger.info('Sync service initialized');
@@ -235,8 +242,11 @@ class SyncService {
       final deviceInfo = DeviceInfoPlugin();
 
       if (Platform.isAndroid) {
-        final androidInfo = await deviceInfo.androidInfo;
-        return 'android_${androidInfo.id}';
+        // Not androidInfo.id: that is the OS build ("BP2A.250605.031.A3"),
+        // shared by every phone on the same update, and the server keeps a
+        // device's sessions apart by this id. Ids already stored keep working;
+        // only new installs get one of these.
+        return 'device_${const Uuid().v4()}';
       } else if (Platform.isIOS) {
         final iosInfo = await deviceInfo.iosInfo;
         return 'ios_${iosInfo.identifierForVendor ?? _generateUuid()}';
@@ -291,9 +301,34 @@ class SyncService {
   }
 
   /// Setup connectivity listener
+  /// Reads connectivity once before subscribing.
+  ///
+  /// `onConnectivityChanged` only fires on a change, so an app launched
+  /// offline left [_isOnline] at its optimistic default: sync stayed unpaused,
+  /// every trigger paid a failed health request, and the offline progress
+  /// event that drives the status icon was never emitted.
+  Future<void> _seedConnectivity() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      _isOnline = results.any((r) => r != ConnectivityResult.none);
+      if (!_isOnline) {
+        _isSyncPaused = true;
+        _progressController.add(
+          SyncProgress.offline(await _syncEngine.getPendingOpsCount()),
+        );
+        SyncLogger.info('Started offline — sync paused until a connection');
+      }
+    } catch (e) {
+      // Leave the optimistic default; the engine's health check still gates
+      // any actual request.
+      SyncLogger.warning('Could not read initial connectivity: $e');
+    }
+  }
+
   void _setupConnectivityListener() {
-    _connectivitySubscription =
-        Connectivity().onConnectivityChanged.listen((results) {
+    _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
+      results,
+    ) {
       final wasOnline = _isOnline;
       _isOnline = results.any((r) => r != ConnectivityResult.none);
 
@@ -415,8 +450,10 @@ class SyncService {
     _realTimeSubscription?.cancel();
     _authSubscription?.cancel();
     _oplogSubscription?.cancel();
-    _apiClient.dispose();
-    _syncEngine.dispose();
+    if (_isInitialized) {
+      _apiClient.dispose();
+      _syncEngine.dispose();
+    }
     _progressController.close();
   }
 }

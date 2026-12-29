@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Authentication token data
@@ -49,6 +50,18 @@ class AuthToken {
 class AuthService {
   static const _keyAuthToken = 'auth_token';
   static const _keyUserId = 'auth_user_id';
+  static const _keyLastUserId = 'last_user_id';
+
+  /// Access token minted by the debug-only "Skip sign-in (test mode)" button.
+  ///
+  /// The server has never issued it, so every authenticated call it makes
+  /// comes back 401. That is expected and harmless — but the interceptor
+  /// treats a failed refresh as a revoked session and clears local auth,
+  /// which bounced the tester straight back to login. [isTestSession] lets
+  /// the refresh path recognise this token and leave it alone.
+  static const kTestAccessToken = 'test-token';
+  static const kTestRefreshToken = 'test-refresh';
+  static const kTestUserId = 'test-user';
 
   final SharedPreferences _prefs;
   final _authStateController = StreamController<AuthToken?>.broadcast();
@@ -68,8 +81,20 @@ class AuthService {
   /// Current user ID
   String? get currentUserId => _currentToken?.userId;
 
+  /// The last user to sign in, whose data is on this phone. Outlives the
+  /// session. Null if nobody has since this was first written down.
+  String? get lastUserId => _prefs.getString(_keyLastUserId);
+
   /// Check if user is authenticated
   bool get isAuthenticated => _currentToken != null && !_currentToken!.isExpired;
+
+  /// Whether the current session is the local, credential-free test session.
+  ///
+  /// Guarded by [kDebugMode] as well as the token value so a release build
+  /// can never take the bypass, even if a token with this value were somehow
+  /// stored.
+  bool get isTestSession =>
+      kDebugMode && _currentToken?.accessToken == kTestAccessToken;
 
   /// Load token from storage
   void _loadToken() {
@@ -79,6 +104,8 @@ class AuthService {
         _currentToken = AuthToken.fromJson(
           jsonDecode(tokenJson) as Map<String, dynamic>,
         );
+        // For sessions from before this was written down.
+        _prefs.setString(_keyLastUserId, _currentToken!.userId);
         _authStateController.add(_currentToken);
       } catch (_) {
         // Invalid token, clear it
@@ -92,6 +119,7 @@ class AuthService {
     _currentToken = token;
     await _prefs.setString(_keyAuthToken, jsonEncode(token.toJson()));
     await _prefs.setString(_keyUserId, token.userId);
+    await _prefs.setString(_keyLastUserId, token.userId);
     _authStateController.add(token);
   }
 

@@ -14,10 +14,18 @@ import '../../../../core/services/app_update_service.dart';
 import '../../../../core/sync/engine/sync_state_machine.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../shared/widgets/dialogs/reading_text_size_sheet.dart';
+import '../../../../shared/widgets/dialogs/theme_mode_sheet.dart';
 import '../../../../core/tutorial/tutorial_providers.dart';
 import '../../../../shared/widgets/dialogs/build_selection_dialog.dart';
 import '../../../../shared/widgets/dialogs/update_dialog.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../shared/widgets/connectivity_banner.dart';
+import '../../../../shared/widgets/sync_status_icon.dart';
+import '../../../../shared/widgets/section_label.dart';
 
 /// Settings screen with account, sync, data, and about sections
 class SettingsScreen extends ConsumerWidget {
@@ -26,38 +34,31 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
-      backgroundColor: AppTheme.scaffoldGray,
+      backgroundColor: context.pageGround,
       appBar: AppBar(
-        title: const Text('Settings'),
-        backgroundColor: AppTheme.scaffoldGray,
+        title: Text(l10n(context).settings),
+        backgroundColor: context.pageGround,
         elevation: 0,
         scrolledUnderElevation: 0,
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 40),
         children: [
-          // ── Social ────────────────────────────────────────────────
+          // ── Account ───────────────────────────────────────────────
+          // Friends and Groups used to be listed here as well as in the Social
+          // tab — via the deprecated pre-v21 routes, so the same screens were
+          // reachable by two paths with two different back stacks. The Social
+          // tab owns them now; only the profile, which is genuinely a setting,
+          // stays.
           _SettingsSection(
-            id: 'social',
-            title: 'SOCIAL',
+            id: 'account',
+            title: l10n(context).account,
             tiles: [
               _SettingsTile(
                 icon: Icons.badge_outlined,
-                title: 'My Profile',
-                subtitle: 'Set your username and display name',
+                title: l10n(context).myProfile,
+                subtitle: l10n(context).setYourUsernameAndDisplayName,
                 onTap: () => context.push(Routes.socialProfileSettings),
-              ),
-              _SettingsTile(
-                icon: Icons.people_outline,
-                title: 'Friends',
-                subtitle: 'Manage your friends list',
-                onTap: () => context.push(Routes.friends),
-              ),
-              _SettingsTile(
-                icon: Icons.groups_outlined,
-                title: 'Groups',
-                subtitle: 'Your prayer and community groups',
-                onTap: () => context.push(Routes.groups),
               ),
             ],
           ),
@@ -65,13 +66,35 @@ class SettingsScreen extends ConsumerWidget {
           // ── Notifications ─────────────────────────────────────────
           _SettingsSection(
             id: 'notifications',
-            title: 'NOTIFICATIONS',
+            title: l10n(context).notifications,
             tiles: [
               _SettingsTile(
                 icon: Icons.notifications_outlined,
-                title: 'Notification Settings',
-                subtitle: 'Reminders, social alerts, and habits',
+                title: l10n(context).notificationSettings,
+                subtitle: l10n(context).remindersSocialAlertsAndHabits,
                 onTap: () => context.push(Routes.notificationSettings),
+              ),
+            ],
+          ),
+
+          // ── Display ──────────────────────────────────────────────
+          _SettingsSection(
+            id: 'display',
+            title: l10n(context).display,
+            tiles: [
+              _SettingsTile(
+                icon: Icons.format_size_rounded,
+                title: l10n(context).textSize,
+                subtitle: l10n(context).makeBiblePassagesNotesAndLyricsBigger,
+                onTap: () => showReadingTextSizeSheet(context),
+                showChevron: false,
+              ),
+              _SettingsTile(
+                icon: Icons.brightness_6_outlined,
+                title: l10n(context).settingsAppearance,
+                subtitle: l10n(context).lightDarkOrMatchYourPhone,
+                onTap: () => showThemeModeSheet(context),
+                showChevron: false,
               ),
             ],
           ),
@@ -79,13 +102,25 @@ class SettingsScreen extends ConsumerWidget {
           // ── Bible ────────────────────────────────────────────────
           _SettingsSection(
             id: 'bible',
-            title: 'BIBLE',
+            title: l10n(context).navBible,
             tiles: [
               _SettingsTile(
                 icon: Icons.menu_book_outlined,
-                title: 'Bible Versions',
-                subtitle: 'Download or remove Bible translations',
+                title: l10n(context).bibleVersions,
+                subtitle: l10n(context).downloadOrRemoveBibleTranslations,
                 onTap: () => context.push(Routes.bibleVersions),
+              ),
+              _SettingsTile(
+                icon: Icons.palette_outlined,
+                title: l10n(context).highlightColors,
+                subtitle: l10n(context).highlightColorsSubtitle,
+                onTap: () => context.push(Routes.highlightColors),
+              ),
+              _SettingsTile(
+                icon: Icons.screen_lock_portrait_outlined,
+                title: l10n(context).lockScreenVerses,
+                subtitle: l10n(context).lockScreenVersesSubtitle,
+                onTap: () => context.push(Routes.lockScreenVerses),
               ),
             ],
           ),
@@ -93,12 +128,12 @@ class SettingsScreen extends ConsumerWidget {
           // ── Support ───────────────────────────────────────────────
           _SettingsSection(
             id: 'support',
-            title: 'SUPPORT',
+            title: l10n(context).support,
             tiles: [
               _SettingsTile(
                 icon: Icons.feedback_outlined,
-                title: 'Send Feedback',
-                subtitle: 'Report bugs, request features',
+                title: l10n(context).sendFeedback,
+                subtitle: l10n(context).reportBugsRequestFeatures,
                 onTap: () => context.push(Routes.feedback),
               ),
             ],
@@ -107,12 +142,18 @@ class SettingsScreen extends ConsumerWidget {
           // ── Sync ──────────────────────────────────────────────────
           _SettingsSection(
             id: 'sync',
-            title: 'SYNC',
+            title: l10n(context).sync,
             tiles: [
               _SettingsTile(
                 icon: Icons.cloud_sync_outlined,
-                title: 'Sync Status',
-                subtitle: 'View sync details',
+                title: l10n(context).checkSync,
+                subtitle: l10n(context).seeWhetherYourDataIsUpToDate,
+                // Live state on the row itself: the sync status screen was the
+                // only place it existed, so answering "is it syncing?" always
+                // cost a tap. SyncStatusIcon was written for this and had
+                // never been placed anywhere.
+                trailing: const SyncStatusIcon(),
+                showChevron: false,
                 onTap: () => context.push(Routes.syncStatus),
               ),
             ],
@@ -121,38 +162,38 @@ class SettingsScreen extends ConsumerWidget {
           // ── Data ──────────────────────────────────────────────────
           _SettingsSection(
             id: 'data',
-            title: 'DATA',
+            title: l10n(context).data,
             tiles: [
               _SettingsTile(
                 icon: Icons.label_outline,
-                title: 'Tags',
-                subtitle: 'Rename, merge, or delete tags',
+                title: l10n(context).tags,
+                subtitle: l10n(context).renameMergeOrDeleteTags,
                 onTap: () => context.push(Routes.tagManagement),
               ),
               _SettingsTile(
                 icon: Icons.delete_outline,
-                title: 'Trash',
-                subtitle: 'View and restore deleted items',
+                title: l10n(context).trash,
+                subtitle: l10n(context).viewAndRestoreDeletedItems,
                 onTap: () => context.push(Routes.trash),
               ),
               _SettingsTile(
                 icon: Icons.file_download_outlined,
-                title: 'Export All Data (JSON)',
-                subtitle: 'Download a backup of all your data',
+                title: l10n(context).backUpMyData,
+                subtitle: l10n(context).saveACopyOfEverythingToYourDevice,
                 onTap: () => _handleJsonExport(context, ref),
                 showChevron: false,
               ),
               _SettingsTile(
                 icon: Icons.picture_as_pdf_outlined,
-                title: 'Export Prayers (PDF)',
-                subtitle: 'Export active prayers as a PDF',
+                title: l10n(context).savePrayersAsAPdf,
+                subtitle: l10n(context).aPrintableCopyOfYourActivePrayers,
                 onTap: () => _handlePrayersPdfExport(context, ref),
                 showChevron: false,
               ),
               _SettingsTile(
                 icon: Icons.cloud_upload_outlined,
-                title: 'Force Push Data to DB',
-                subtitle: 'Push all local data to the remote database',
+                title: l10n(context).reUploadEverything,
+                subtitle: l10n(context).advancedOnlyNeededIfSupportAsksYouTo,
                 onTap: () => _handleForcePush(context, ref),
                 showChevron: false,
               ),
@@ -160,25 +201,33 @@ class SettingsScreen extends ConsumerWidget {
           ),
 
           // ── Usage ─────────────────────────────────────────────────
-          const _SectionLabel(title: 'USAGE'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.spacing16,
+              AppTheme.spacing20,
+              AppTheme.spacing16,
+              AppTheme.spacing8,
+            ),
+            child: SectionLabel(l10n(context).usage),
+          ),
           Consumer(
             builder: (context, ref, _) {
               final statsAsync = ref.watch(userStatsProvider);
               return _SettingsGroup(
                 tiles: statsAsync.when(
                   loading: () => [
-                    const _SettingsTile(
+                    _SettingsTile(
                       icon: Icons.hourglass_empty,
-                      title: 'Loading stats...',
+                      title: l10n(context).loadingStats,
                       showChevron: false,
                     ),
                   ],
                   error: (_, _) => [
                     _SettingsTile(
                       icon: Icons.error_outline,
-                      iconColor: AppTheme.gray400,
-                      title: 'Unable to load stats',
-                      subtitle: 'Tap to retry',
+                      iconColor: context.hintText,
+                      title: l10n(context).couldNotLoadStats,
+                      subtitle: l10n(context).tapToRetry,
                       onTap: () => ref.invalidate(userStatsProvider),
                       showChevron: false,
                     ),
@@ -186,40 +235,40 @@ class SettingsScreen extends ConsumerWidget {
                   data: (stats) => [
                     _SettingsTile(
                       icon: Icons.storage_outlined,
-                      title: 'Storage used',
+                      title: l10n(context).storageUsed,
                       showChevron: false,
                       trailing: Text(
                         stats.formattedStorage,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                          color: AppTheme.textDark,
+                          fontSize: 16,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                     ),
                     _SettingsTile(
                       icon: Icons.note_outlined,
-                      title: 'Total notes',
+                      title: l10n(context).totalNotes,
                       showChevron: false,
                       trailing: Text(
                         '${stats.noteCount}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                          color: AppTheme.textDark,
+                          fontSize: 16,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                     ),
                     _SettingsTile(
                       icon: Icons.favorite_outline,
-                      title: 'Total prayers',
+                      title: l10n(context).totalPrayers,
                       showChevron: false,
                       trailing: Text(
                         '${stats.prayerCount}',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                          color: AppTheme.textDark,
+                          fontSize: 16,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
                       ),
                     ),
@@ -230,27 +279,44 @@ class SettingsScreen extends ConsumerWidget {
           ),
 
           // ── About ─────────────────────────────────────────────────
-          const _SectionLabel(title: 'ABOUT'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.spacing16,
+              AppTheme.spacing20,
+              AppTheme.spacing16,
+              AppTheme.spacing8,
+            ),
+            child: SectionLabel(l10n(context).about),
+          ),
           Consumer(
             builder: (context, ref, _) {
               final pkgAsync = ref.watch(packageInfoProvider);
-              final version = pkgAsync.valueOrNull?.version ?? '—';
+              // Name and build number together: "0.2.3 (31)". The build
+              // number is what the updater actually compares and what a bug
+              // report needs, and it was not shown anywhere.
+              final pkg = pkgAsync.valueOrNull;
+              final version = pkg == null
+                  ? '—'
+                  : pkg.buildNumber.isEmpty
+                      ? pkg.version
+                      : '${pkg.version} (${pkg.buildNumber})';
               return _SettingsGroup(
                 tiles: [
                   _SettingsTile(
                     icon: Icons.history_outlined,
-                    title: "What's New",
-                    subtitle: 'View recent changes and updates',
+                    title: l10n(context).whatsNew,
+                    subtitle: l10n(context).viewRecentChangesAndUpdates,
                     onTap: () => context.push(Routes.changelog),
                   ),
                   _SettingsTile(
                     icon: Icons.map_outlined,
-                    title: 'Replay App Tour',
-                    subtitle: 'Re-run the feature walkthrough',
+                    title: l10n(context).replayAppTour,
+                    subtitle: l10n(context).reRunTheFeatureWalkthrough,
                     showChevron: false,
                     onTap: () async {
                       await ref.read(tutorialServiceProvider).resetForReplay();
-                      ref.read(tutorialReplayRequestedProvider.notifier).state = true;
+                      ref.read(tutorialReplayRequestedProvider.notifier).state =
+                          true;
                       if (context.mounted) {
                         context.go(Routes.home);
                       }
@@ -258,14 +324,14 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   _SettingsTile(
                     icon: Icons.system_update_alt_outlined,
-                    title: 'Check for Updates',
+                    title: l10n(context).checkForUpdates,
                     subtitle: 'Version $version',
                     showChevron: false,
                     onTap: () => _handleCheckForUpdates(context, ref),
                   ),
                   _SettingsTile(
                     icon: Icons.info_outline,
-                    title: 'About Selah',
+                    title: l10n(context).aboutSelah,
                     subtitle: 'Version $version',
                     showChevron: false,
                     onTap: () {
@@ -304,9 +370,9 @@ class SettingsScreen extends ConsumerWidget {
             tiles: [
               _SettingsTile(
                 icon: Icons.logout_rounded,
-                title: 'Sign Out',
-                iconColor: Colors.red.shade600,
-                titleColor: Colors.red.shade600,
+                title: l10n(context).signOut,
+                iconColor: context.dangerText,
+                titleColor: context.dangerText,
                 onTap: () => _handleSignOut(context, ref),
                 showChevron: false,
               ),
@@ -319,8 +385,8 @@ class SettingsScreen extends ConsumerWidget {
 
   Future<void> _handleJsonExport(BuildContext context, WidgetRef ref) async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Preparing export...'),
+      SnackBar(
+        content: Text(l10n(context).preparingExport),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: 1),
       ),
@@ -331,7 +397,9 @@ class SettingsScreen extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Export failed: $e'),
+            content: Text(
+              UserFacingError.message(e, action: 'export your data'),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -343,19 +411,18 @@ class SettingsScreen extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Force Push Data'),
-        content: const Text(
-          'This will push all local data to the remote database. '
-          'This may take a while depending on the amount of data. Continue?',
+        title: Text(l10n(context).forcePushData),
+        content: Text(
+          l10n(context).thisWillPushAllLocalDataToTheRemoteDatabaseT,
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Push'),
+            child: Text(l10n(context).push),
           ),
         ],
       ),
@@ -375,8 +442,8 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
   ) async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Generating PDF...'),
+      SnackBar(
+        content: Text(l10n(context).generatingPdf),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: 1),
       ),
@@ -387,7 +454,7 @@ class SettingsScreen extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('PDF export failed: $e'),
+            content: Text(UserFacingError.message(e, action: 'create the PDF')),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -414,8 +481,8 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
   ) async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Loading available builds…'),
+      SnackBar(
+        content: Text(l10n(context).loadingAvailableBuilds),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: 2),
       ),
@@ -431,8 +498,8 @@ class SettingsScreen extends ConsumerWidget {
 
     if (builds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No builds available right now.'),
+        SnackBar(
+          content: Text(l10n(context).noBuildsAvailableRightNow),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -465,8 +532,8 @@ class SettingsScreen extends ConsumerWidget {
       if (!context.mounted) return;
       if (result == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('You\'re up to date!'),
+          SnackBar(
+            content: Text(l10n(context).youreUpToDate),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -491,8 +558,8 @@ class SettingsScreen extends ConsumerWidget {
 
     if (result == null || !result.canInstallDirectly) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You\'re up to date!'),
+        SnackBar(
+          content: Text(l10n(context).youreUpToDate),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -505,8 +572,8 @@ class SettingsScreen extends ConsumerWidget {
         currentBuild >= result.latestBuildNumber) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You\'re up to date!'),
+        SnackBar(
+          content: Text(l10n(context).youreUpToDate),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -523,59 +590,107 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   Future<void> _handleSignOut(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign Out'),
-        content: const Text('Are you sure you want to sign out?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              'Sign Out',
-              style: TextStyle(color: Colors.red.shade600),
-            ),
-          ),
-        ],
-      ),
-    );
+    // Signing out wipes the local database, oplog included, so anything still
+    // queued is destroyed with it. Read that first: a generic "are you sure"
+    // is the wrong question when the honest answer is "this will lose work".
+    final online =
+        ref.read(connectivityProvider).whenOrNull(data: (v) => v) ?? false;
+
+    final pending = await ref
+        .read(pendingChangeCountProvider.future)
+        // If the count itself fails, fall back to the plain confirmation
+        // rather than blocking sign-out.
+        .catchError((_) => 0);
+    if (!context.mounted) return;
+
+    final bool? confirmed;
+    if (pending > 0) {
+      confirmed = await _confirmSignOutWithPending(
+        context,
+        pending,
+        online: online,
+      );
+    } else {
+      confirmed = await _confirmSignOut(context);
+    }
 
     if (confirmed == true) {
       await ref.read(authNotifierProvider.notifier).logout();
     }
   }
-}
 
-// ─── Section Label ────────────────────────────────────────────────────────────
-
-class _SectionLabel extends StatelessWidget {
-  final String title;
-  const _SectionLabel({required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTheme.spacing20,
-        AppTheme.spacing20,
-        AppTheme.spacing20,
-        AppTheme.spacing6,
+  Future<bool?> _confirmSignOut(BuildContext context) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n(context).signOut),
+        content: Text(l10n(context).areYouSureYouWantToSignOut),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n(context).actionCancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(
+              l10n(context).signOut,
+              style: TextStyle(color: context.dangerText),
+            ),
+          ),
+        ],
       ),
-      child: Text(
-        title,
-        style: AppTheme.tiny.copyWith(
-          fontWeight: FontWeight.w600,
-          color: AppTheme.unselectedColor,
-          letterSpacing: 0.8,
+    );
+  }
+
+  /// Says what will happen to work that has not reached the server.
+  ///
+  /// Online, sign-out tries to push first, so the confirm button says so.
+  /// Offline there is nothing to try, and the dialog says the changes will be
+  /// lost rather than implying otherwise.
+  Future<bool?> _confirmSignOutWithPending(
+    BuildContext context,
+    int pending, {
+    required bool online,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n(context).unsyncedChangesTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(l10n(context).unsyncedChangesWarning(pending)),
+            const SizedBox(height: 12),
+            Text(
+              online
+                  ? l10n(context).unsyncedChangesOnline
+                  : l10n(context).unsyncedChangesOffline,
+              style: TextStyle(color: context.mutedText),
+            ),
+          ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l10n(context).actionCancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(
+              online
+                  ? l10n(context).syncAndSignOut
+                  : l10n(context).signOutAnyway,
+              style: TextStyle(color: context.dangerText),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
+
+// ─── Section Label ────────────────────────────────────────────────────────────
 
 // ─── Settings Group (Card) ────────────────────────────────────────────────────
 
@@ -593,10 +708,16 @@ class _SettingsGroup extends StatelessWidget {
         vertical: AppTheme.spacing2,
       ),
       decoration: BoxDecoration(
-        color: dangerTint ? Colors.red.shade50 : Colors.white,
+        // Was Colors.white, which stayed white in dark mode; and red.shade50,
+        // which is a light-theme swatch with no dark counterpart.
+        color: dangerTint
+            ? AppTheme.error.withValues(alpha: 0.08)
+            : context.cardSurface,
         borderRadius: AppTheme.borderRadius3XL,
         border: Border.all(
-          color: dangerTint ? Colors.red.shade100 : AppTheme.dividerColor,
+          color: dangerTint
+              ? AppTheme.error.withValues(alpha: 0.25)
+              : context.hairline,
         ),
         boxShadow: [
           BoxShadow(
@@ -617,7 +738,7 @@ class _SettingsGroup extends StatelessWidget {
                   height: 1,
                   thickness: 0.5,
                   indent: 56,
-                  color: AppTheme.dividerColor,
+                  color: context.pageGround,
                 ),
             ],
           ],
@@ -646,14 +767,27 @@ class _SettingsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ov =
-        ref.watch(remoteConfigProvider).getJson(RcKeys.settingsSections)[id];
+    final ov = ref
+        .watch(remoteConfigProvider)
+        .getJson(RcKeys.settingsSections)[id];
     if (ov is Map && ov['visible'] == false) return const SizedBox.shrink();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionLabel(title: title),
+        // Aligned with the card it introduces: _SettingsGroup carries a 16pt
+        // side margin and the label had none, so every heading sat 16pt
+        // further left than the card beneath it. The vertical padding gives
+        // each section air instead of the heading touching the card above.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTheme.spacing16,
+            AppTheme.spacing20,
+            AppTheme.spacing16,
+            AppTheme.spacing8,
+          ),
+          child: SectionLabel(title),
+        ),
         _SettingsGroup(tiles: tiles),
       ],
     );
@@ -685,8 +819,8 @@ class _SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconFg = iconColor ?? AppTheme.gray600;
-    final titleFg = titleColor ?? AppTheme.textDark;
+    final iconFg = iconColor ?? context.mutedText;
+    final titleFg = titleColor ?? context.primaryText;
 
     return ListTile(
       onTap: onTap,
@@ -701,7 +835,7 @@ class _SettingsTile extends StatelessWidget {
       subtitle: subtitle != null
           ? Text(
               subtitle!,
-              style: AppTheme.caption.copyWith(color: AppTheme.unselectedColor),
+              style: AppTheme.caption.copyWith(color: context.mutedText),
             )
           : null,
       trailing:
@@ -709,7 +843,7 @@ class _SettingsTile extends StatelessWidget {
           (showChevron
               ? Icon(
                   Icons.chevron_right_rounded,
-                  color: AppTheme.chevronColor,
+                  color: context.decorativeInk,
                   size: AppTheme.iconBase,
                 )
               : null),
@@ -839,7 +973,7 @@ class _ForcePushProgressDialogState extends State<_ForcePushProgressDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Force Push Data'),
+      title: Text(l10n(context).forcePushData),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -848,7 +982,7 @@ class _ForcePushProgressDialogState extends State<_ForcePushProgressDialog> {
           Text(
             _error ?? _status,
             style: AppTheme.bodyBase.copyWith(
-              color: _error != null ? Colors.red.shade600 : null,
+              color: _error != null ? context.dangerText : null,
             ),
           ),
         ],
@@ -857,7 +991,7 @@ class _ForcePushProgressDialogState extends State<_ForcePushProgressDialog> {
         if (_done)
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
+            child: Text(l10n(context).close),
           ),
       ],
     );
@@ -979,7 +1113,7 @@ class _SilentUpdateDialogState extends State<_SilentUpdateDialog> {
       statusText = 'Update failed: $_error';
     } else if (_needsPermission) {
       statusText =
-          'Enable "Install unknown apps" for Selah on the Settings page that just opened, then tap Retry Install.';
+          'Enable "Install unknown apps" for Selah on the Settings page that just opened, then tap Retry install.';
     } else if (p == null) {
       statusText = 'Starting download…';
     } else if (p.isDone) {
@@ -996,8 +1130,8 @@ class _SilentUpdateDialogState extends State<_SilentUpdateDialog> {
       canPop: !_downloading,
       child: AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'Updating Selah',
+        title: Text(
+          l10n(context).updatingSelah,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
         ),
         content: Column(
@@ -1006,15 +1140,14 @@ class _SilentUpdateDialogState extends State<_SilentUpdateDialog> {
           children: [
             if (!_needsPermission && _error == null)
               LinearProgressIndicator(value: pct),
-            if (!_needsPermission && _error == null)
-              const SizedBox(height: 12),
+            if (!_needsPermission && _error == null) const SizedBox(height: 12),
             Text(
               statusText,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14,
                 color: _error != null
-                    ? Colors.red.shade600
-                    : const Color(0xFF6B7280),
+                    ? context.dangerText
+                    : context.mutedText,
               ),
             ),
           ],
@@ -1023,34 +1156,40 @@ class _SilentUpdateDialogState extends State<_SilentUpdateDialog> {
           if (_error != null) ...[
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
+              child: Text(l10n(context).close),
             ),
             FilledButton.icon(
               onPressed: _startDownload,
               icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Retry'),
-              style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+              label: Text(l10n(context).retry),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.orange,
+                foregroundColor: AppTheme.onAccent(AppTheme.orange),
+              ),
             ),
           ] else if (_needsPermission) ...[
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
+              child: Text(l10n(context).close),
             ),
             FilledButton.icon(
               onPressed: _retryInstall,
               icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Retry Install'),
-              style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+              label: Text(l10n(context).retryInstall),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.orange,
+                foregroundColor: AppTheme.onAccent(AppTheme.orange),
+              ),
             ),
           ] else if (p?.isDone == true)
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
+              child: Text(l10n(context).close),
             )
           else
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
+              child: Text(l10n(context).actionCancel),
             ),
         ],
       ),

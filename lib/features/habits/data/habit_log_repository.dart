@@ -8,7 +8,7 @@ import '../../../core/sync/repositories/base_sync_repository.dart';
 
 /// The three trackable daily habits.
 enum HabitType {
-  bible('bible', 'Bible Reading'),
+  bible('bible', 'Bible reading'),
   meditation('meditation', 'Meditation');
 
   final String key;
@@ -233,7 +233,24 @@ class HabitLogRepository extends BaseSyncRepository<HabitLogModel> {
       return false;
     }
 
-    // Check in: insert new row
+    await _checkIn(habit, today);
+    return true;
+  }
+
+  /// Checks [habit] in for today, or does nothing if it already is.
+  Future<void> markToday(HabitType habit) => _db.transaction(() async {
+        final today = toDateDay(DateTime.now());
+        final done = await (_db.select(_db.habitLogs)
+              ..where((t) =>
+                  t.userId.equals(_userId) &
+                  t.habitType.equals(habit.key) &
+                  t.dateDay.equals(today) &
+                  t.deleted.equals(0)))
+            .get();
+        if (done.isEmpty) await _checkIn(habit, today);
+      });
+
+  Future<void> _checkIn(HabitType habit, int today) async {
     final model = HabitLogModel.create(
       id: const Uuid().v4(),
       userId: _userId,
@@ -256,7 +273,6 @@ class HabitLogRepository extends BaseSyncRepository<HabitLogModel> {
       ));
       await _db.into(_db.oplog).insert(_oplogToCompanion(oplogEntry));
     });
-    return true;
   }
 
   // ── HELPERS ─────────────────────────────────────────────────────────────────

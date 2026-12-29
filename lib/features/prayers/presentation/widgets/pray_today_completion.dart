@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
 
 /// Completion screen shown when all daily prayers are logged
 class PrayTodayCompletion extends StatelessWidget {
   final int totalPrayers;
   final VoidCallback onReviewLogs;
-  final VoidCallback onAddReflection;
+  final VoidCallback onViewHabits;
   final VoidCallback onExit;
 
   const PrayTodayCompletion({
     super.key,
     required this.totalPrayers,
     required this.onReviewLogs,
-    required this.onAddReflection,
+    required this.onViewHabits,
     required this.onExit,
   });
 
@@ -33,10 +35,10 @@ class PrayTodayCompletion extends StatelessWidget {
                 color: AppTheme.teal.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.check_circle,
                 size: 48,
-                color: AppTheme.teal,
+                color: context.accentInk(AppTheme.teal),
               ),
             ),
             const SizedBox(height: 24),
@@ -53,8 +55,17 @@ class PrayTodayCompletion extends StatelessWidget {
             Text(
               '$totalPrayers prayer${totalPrayers == 1 ? '' : 's'} logged',
               style: TextStyle(
+                fontSize: 16,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              l10n(context).progressUpdatedInHabits,
+              textAlign: TextAlign.center,
+              style: TextStyle(
                 fontSize: 14,
-                color: Colors.grey.shade600,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 32),
@@ -63,12 +74,12 @@ class PrayTodayCompletion extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: onAddReflection,
-                icon: const Icon(Icons.edit_note, size: 20),
-                label: const Text('Add a Reflection'),
+                onPressed: onViewHabits,
+                icon: const Icon(Icons.insights_rounded, size: 20),
+                label: Text(l10n(context).viewProgressInHabits),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.brandBlue,
-                  foregroundColor: Colors.white,
+                  foregroundColor: AppTheme.onAccent(AppTheme.brandBlue),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
@@ -82,9 +93,9 @@ class PrayTodayCompletion extends StatelessWidget {
               child: OutlinedButton.icon(
                 onPressed: onReviewLogs,
                 icon: const Icon(Icons.history, size: 20),
-                label: const Text('Review Logs'),
+                label: Text(l10n(context).reviewLogs),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppTheme.brandBlue,
+                  foregroundColor: context.accentInk(AppTheme.brandBlue),
                   side: const BorderSide(color: AppTheme.brandBlue),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
@@ -97,10 +108,10 @@ class PrayTodayCompletion extends StatelessWidget {
             TextButton(
               onPressed: onExit,
               child: Text(
-                'Done',
+                l10n(context).done,
                 style: TextStyle(
-                  fontSize: 15,
-                  color: Colors.grey.shade600,
+                  fontSize: 16,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ),

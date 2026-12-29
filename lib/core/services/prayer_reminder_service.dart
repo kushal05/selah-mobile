@@ -25,11 +25,6 @@ class PrayerReminderService {
     return prayerId.hashCode & 0x7FFFFFFF;
   }
 
-  /// Schedule a reminder for a prayer based on its frequency
-  Future<void> schedulePrayerReminder(PrayerModel prayer) async {
-    await schedulePrayerReminderAt(prayer);
-  }
-
   /// Schedule a reminder for a prayer based on its frequency.
   /// If [preferredTime] is provided, that time is used instead of defaults.
   Future<void> schedulePrayerReminderAt(
@@ -44,8 +39,9 @@ class PrayerReminderService {
     final hour = preferredTime?.hour ?? _defaultHour;
     final minute = preferredTime?.minute ?? _defaultMinute;
 
-    // Cancel any existing reminder first
-    await _notificationService.cancelNotification(id);
+    // Cancel any existing reminder first, the weekday ones too: the prayer may
+    // have been on weekdays when it was set.
+    await cancelPrayerReminder(prayer.id);
 
     switch (prayer.frequency) {
       case PrayerFrequency.daily:
@@ -102,13 +98,36 @@ class PrayerReminderService {
     }
   }
 
-  /// Reschedule all active prayer reminders
-  /// Call on app start to ensure reminders are current
-  Future<void> rescheduleAll() async {
-    await _notificationService.cancelAll();
-    final prayers = await _prayerRepo.getActivePrayers(_userId);
-    for (final prayer in prayers) {
-      await schedulePrayerReminder(prayer);
+  /// Cancels the reminders of [prayerIds]. Asks first which are set, so that a
+  /// long list is not hundreds of calls.
+  Future<void> cancelReminders(Iterable<String> prayerIds) async {
+    final scheduled = await _notificationService.scheduledIds();
+    for (final prayerId in prayerIds) {
+      final id = _notificationId(prayerId);
+      for (var i = 0; i <= 5; i++) {
+        if (scheduled.contains(id + i)) {
+          await _notificationService.cancelNotification(id + i);
+        }
+      }
+    }
+  }
+
+  /// Sets again, at their stored times, the reminders already scheduled on this
+  /// phone. Needed once: they were set as UTC before the app knew the phone's
+  /// time zone. Prayers with no reminder here are left without one.
+  Future<void> rescheduleExisting() async {
+    final scheduled = await _notificationService.scheduledIds();
+    for (final prayer in await _prayerRepo.getActivePrayers(_userId)) {
+      final id = _notificationId(prayer.id);
+      if (![for (var i = 0; i <= 5; i++) id + i].any(scheduled.contains)) {
+        continue;
+      }
+      final at = prayer.reminderAt;
+      await schedulePrayerReminderAt(
+        prayer,
+        preferredTime:
+            at == null ? null : DateTime.fromMillisecondsSinceEpoch(at),
+      );
     }
   }
 }

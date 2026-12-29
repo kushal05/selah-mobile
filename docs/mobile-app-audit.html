@@ -1,0 +1,1083 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root { color-scheme: light dark; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; }
+  img { max-width: 100%; }
+  [hidden] { display: none !important; }
+</style>
+<title>Selah Mobile Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+
+<style>
+  :root {
+    --ground:      #F6F5F9;
+    --surface:     #FFFFFF;
+    --surface-2:   #EFEDF4;
+    --ink:         #191722;
+    --ink-2:       #4A4757;
+    --ink-3:       #7B7789;
+    --rule:        #DEDAE7;
+    --rule-soft:   #E9E6EF;
+    --accent:      #5B3DF5;
+    --accent-soft: #EDE9FF;
+    --sev-high:    #C0334B;
+    --sev-med:     #B0700A;
+    --sev-low:     #2F6FA8;
+    --sev-good:    #1F8A5B;
+    --sev-high-bg: #FBEBEE;
+    --sev-med-bg:  #FAF1E1;
+    --sev-low-bg:  #E9F1F9;
+    --sev-good-bg: #E6F4EC;
+
+    --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+    --f-body: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+    --maxw: 940px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:      #131219;
+      --surface:     #1C1A24;
+      --surface-2:   #252232;
+      --ink:         #EDEBF3;
+      --ink-2:       #B0ACBF;
+      --ink-3:       #807C91;
+      --rule:        #322E3F;
+      --rule-soft:   #272334;
+      --accent:      #A593FF;
+      --accent-soft: #241F3D;
+      --sev-high:    #E05068;
+      --sev-med:     #BE8318;
+      --sev-low:     #3E8ACB;
+      --sev-good:    #23A06D;
+      --sev-high-bg: #2E1A20;
+      --sev-med-bg:  #2A2213;
+      --sev-low-bg:  #16212E;
+      --sev-good-bg: #14261D;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ground:      #131219;
+    --surface:     #1C1A24;
+    --surface-2:   #252232;
+    --ink:         #EDEBF3;
+    --ink-2:       #B0ACBF;
+    --ink-3:       #807C91;
+    --rule:        #322E3F;
+    --rule-soft:   #272334;
+    --accent:      #A593FF;
+    --accent-soft: #241F3D;
+    --sev-high:    #E05068;
+    --sev-med:     #BE8318;
+    --sev-low:     #3E8ACB;
+    --sev-good:    #23A06D;
+    --sev-high-bg: #2E1A20;
+    --sev-med-bg:  #2A2213;
+    --sev-low-bg:  #16212E;
+    --sev-good-bg: #14261D;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--f-body);
+    font-size: 15px;
+    line-height: 1.6;
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: var(--maxw);
+    margin: 0 auto;
+    padding-inline: 20px;
+    padding-block: 0 72px;
+  }
+
+  /* ---------- masthead ---------- */
+  .mast {
+    padding-block: 44px 28px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .eyebrow {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin: 0 0 14px;
+  }
+  h1 {
+    font-family: var(--f-display);
+    font-weight: 700;
+    font-size: clamp(30px, 6.5vw, 46px);
+    line-height: 1.05;
+    letter-spacing: -0.022em;
+    margin: 0 0 16px;
+    text-wrap: balance;
+  }
+  .standfirst {
+    font-size: 17px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    max-width: 62ch;
+    margin: 0;
+  }
+  .standfirst strong { color: var(--ink); font-weight: 600; }
+
+  /* ---------- verified facts strip ---------- */
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin-block: 28px 0;
+  }
+  .fact { background: var(--surface); padding: 16px 18px; }
+  .fact .n {
+    font-family: var(--f-display);
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    display: block;
+    line-height: 1.15;
+  }
+  .fact .k {
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    display: block;
+    margin-top: 5px;
+  }
+  .fact.ok .n { color: var(--sev-good); }
+
+  .runnote {
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin: 10px 0 0;
+  }
+
+  /* ---------- section headings ---------- */
+  section { margin-top: 52px; }
+  h2 {
+    font-family: var(--f-display);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--ink);
+    margin: 0 0 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--ink);
+  }
+  .sublede {
+    color: var(--ink-2);
+    font-size: 14.5px;
+    margin: 14px 0 22px;
+    max-width: 66ch;
+  }
+
+  /* ---------- passing evidence ---------- */
+  /* Hairline grid: the rules are the 1px gaps showing the container
+     through, so they align across columns no matter how the cell text
+     wraps. Ten items at minmax(340px) gives exactly two full columns at
+     page width and one on a phone — no orphan cell in the last row. */
+  .passes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .passes li {
+    background: var(--surface);
+    padding: 13px 16px;
+    display: grid;
+    /* Fixed metric column so the descriptions start on the same x in
+       every cell — "0" and "125/125" would otherwise ragged the text. */
+    grid-template-columns: 64px 1fr;
+    gap: 11px;
+    align-items: baseline;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    min-width: 0;
+  }
+  .passes .v {
+    font-family: var(--f-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sev-good);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .passes li > span:last-child { min-width: 0; }
+  code, .mono {
+    font-family: var(--f-mono);
+    font-size: 0.875em;
+  }
+  code {
+    background: var(--surface-2);
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    color: var(--ink);
+    word-break: break-word;
+  }
+
+  /* ---------- severity ledger ---------- */
+  .ledger {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 26px;
+  }
+  .tally {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 7px 13px 7px 11px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+  }
+  .tally .dot {
+    width: 9px; height: 9px;
+    flex: none;
+    align-self: center;
+  }
+  .tally .c {
+    font-family: var(--f-display);
+    font-weight: 700;
+    font-size: 17px;
+    font-variant-numeric: tabular-nums;
+  }
+  .tally .l {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+  }
+
+  /* ---------- findings ---------- */
+  .find {
+    display: grid;
+    grid-template-columns: 4px 1fr;
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-left: none;
+    margin-bottom: 14px;
+  }
+  .find > .stripe { background: var(--ink-3); }
+  .find .body { padding: 18px 20px 19px; min-width: 0; }
+
+  .find-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 9px;
+  }
+  .fno {
+    font-family: var(--f-display);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+    flex: none;
+    letter-spacing: 0.02em;
+  }
+  .badge {
+    font-family: var(--f-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    padding: 3px 7px;
+    flex: none;
+  }
+  .find h3 {
+    font-family: var(--f-display);
+    font-size: 16.5px;
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    margin: 0;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+  .tag {
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-left: auto;
+    flex: none;
+  }
+  .find p { margin: 0 0 11px; color: var(--ink-2); font-size: 14.5px; }
+  .find p:last-child { margin-bottom: 0; }
+  .find .fix {
+    color: var(--ink);
+    border-top: 1px dashed var(--rule);
+    padding-top: 11px;
+    font-size: 14px;
+  }
+  .find .fix b {
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: 500;
+    display: block;
+    margin-bottom: 3px;
+  }
+  .loc {
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin: 0 0 11px;
+    word-break: break-all;
+  }
+
+  .sev-high .stripe { background: var(--sev-high); }
+  .sev-high .badge  { background: var(--sev-high-bg); color: var(--sev-high); }
+  .sev-med  .stripe { background: var(--sev-med); }
+  .sev-med  .badge  { background: var(--sev-med-bg); color: var(--sev-med); }
+  .sev-low  .stripe { background: var(--sev-low); }
+  .sev-low  .badge  { background: var(--sev-low-bg); color: var(--sev-low); }
+
+  pre {
+    font-family: var(--f-mono);
+    font-size: 12px;
+    line-height: 1.6;
+    background: var(--surface-2);
+    border: 1px solid var(--rule);
+    padding: 12px 14px;
+    overflow-x: auto;
+    margin: 0 0 11px;
+    color: var(--ink);
+  }
+  .cmt { color: var(--ink-3); }
+
+  /* ---------- charts ---------- */
+  figure { margin: 0 0 30px; }
+  figcaption {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-bottom: 16px;
+  }
+
+  .bars { display: grid; gap: 7px; }
+  .bar-row {
+    display: grid;
+    grid-template-columns: minmax(0, 190px) 1fr;
+    gap: 12px;
+    align-items: center;
+  }
+  .bar-lab {
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar-track { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .bar-fill {
+    height: 13px;
+    background: var(--accent);
+    border-radius: 0 3px 3px 0;
+    flex: none;
+  }
+  .bar-val {
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+  }
+
+  .cov {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 6px;
+  }
+  .cov-cell {
+    border: 1px solid var(--rule);
+    padding: 9px 11px;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .cov-cell .m {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    font-weight: 600;
+    flex: none;
+  }
+  .cov-cell .f {
+    font-family: var(--f-mono);
+    font-size: 12px;
+    color: var(--ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cov-cell.yes { border-color: var(--sev-good); background: var(--sev-good-bg); }
+  .cov-cell.yes .m { color: var(--sev-good); }
+  .cov-cell.yes .f { color: var(--ink); }
+  .cov-cell.no .m { color: var(--sev-high); }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-family: var(--f-mono);
+    font-size: 11px;
+    color: var(--ink-2);
+    margin-top: 12px;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; display: block; }
+
+  /* ---------- work plan ---------- */
+  .plan-sum {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 30px;
+  }
+
+  .phase { margin-bottom: 34px; }
+  .phase-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px;
+    padding-bottom: 8px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .phase-head .pid {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: var(--accent);
+  }
+  .phase-head h3 {
+    font-family: var(--f-display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0;
+    color: var(--ink);
+  }
+  .phase-head .pnote {
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-left: auto;
+  }
+
+  .task {
+    display: grid;
+    grid-template-columns: 18px 46px 1fr;
+    gap: 12px;
+    padding: 15px 0 14px;
+    border-bottom: 1px solid var(--rule-soft);
+    align-items: start;
+  }
+  .task .box {
+    width: 13px; height: 13px;
+    border: 1.5px solid var(--ink-3);
+    border-radius: 2px;
+    margin-top: 4px;
+  }
+  .task .tid {
+    font-family: var(--f-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
+  }
+  .task .main { min-width: 0; }
+  .task .tt {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.4;
+    margin-bottom: 5px;
+  }
+  .task .td {
+    font-size: 14px;
+    color: var(--ink-2);
+    margin: 0 0 9px;
+  }
+  .task .tf {
+    font-family: var(--f-mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    margin: 0 0 9px;
+    word-break: break-word;
+  }
+  .task .flag {
+    font-size: 13.5px;
+    color: var(--ink-2);
+    border-left: 2px solid var(--sev-med);
+    padding: 2px 0 2px 11px;
+    margin: 0 0 9px;
+  }
+  .task .flag b {
+    font-family: var(--f-mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--sev-med);
+    display: block;
+    font-weight: 600;
+  }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: var(--f-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 3px 7px;
+    border: 1px solid var(--rule);
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .chip.r-low  { border-color: var(--sev-good); color: var(--sev-good); }
+  .chip.r-med  { border-color: var(--sev-med);  color: var(--sev-med); }
+  .chip.r-high { border-color: var(--sev-high); color: var(--sev-high); }
+  .chip.cov    { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+
+  .task.parked { opacity: 0.72; }
+  .task.parked .box {
+    border-style: solid;
+    border-color: var(--rule);
+    background: repeating-linear-gradient(135deg, var(--rule) 0 2px, transparent 2px 4px);
+  }
+  .task.parked .tt { color: var(--ink-2); }
+
+  footer {
+    margin-top: 54px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    line-height: 1.75;
+  }
+
+  @media (max-width: 560px) {
+    .bar-row { grid-template-columns: 1fr; gap: 3px; }
+    .bar-lab { text-align: left; }
+    .task { grid-template-columns: 14px 40px 1fr; gap: 9px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+
+  <header class="mast">
+    <p class="eyebrow">Static audit · notify/ · 2026-09-17, second pass 2026-09-29</p>
+    <h1>Selah Mobile Audit</h1>
+    <p class="standfirst">
+      The Flutter client is in <strong>good structural health</strong> — the analyzer is clean,
+      all 692 tests pass, and the expensive JSON work already runs off the UI isolate. What's
+      left are not lint-visible defects. They are <strong>two credential-at-rest exposures</strong> and
+      a cluster of rebuild costs concentrated in a single screen.
+    </p>
+
+    <div class="facts">
+      <div class="fact ok"><span class="n">0</span><span class="k">Analyzer issues</span></div>
+      <div class="fact ok"><span class="n">692</span><span class="k">Tests passing</span></div>
+      <div class="fact"><span class="n">471</span><span class="k">Dart files</span></div>
+      <div class="fact"><span class="n">107,824</span><span class="k">Lines (non-generated)</span></div>
+      <div class="fact"><span class="n">36</span><span class="k">Drift schema version</span></div>
+    </div>
+    <p class="runnote">flutter analyze — clean · flutter test — 692 passed, 0 failed</p>
+  </header>
+
+  <section>
+    <h2>What already holds up</h2>
+    <p class="sublede">
+      Worth stating plainly, because it changes where effort should go: the usual suspects in a
+      Flutter codebase this size are already handled, so none of the findings below are cleanup debt.
+    </p>
+    <ul class="passes">
+      <li><span class="v">0</span><span><code>TODO</code>, <code>FIXME</code> or <code>HACK</code> markers across all 471 files</span></li>
+      <li><span class="v">0</span><span>empty or swallowing <code>catch</code> blocks</span></li>
+      <li><span class="v">0</span><span><code>use_build_context_synchronously</code> suppressions, against 168 explicit <code>mounted</code> guards</span></li>
+      <li><span class="v">0</span><span>deprecated <code>withOpacity()</code> calls left — all 444 sites migrated to <code>withValues()</code></span></li>
+      <li><span class="v">8</span><span>isolate boundaries keeping sync, note-snapshot and export JSON off the UI thread</span></li>
+      <li><span class="v">76</span><span>SQLite indexes declared across 48 Drift tables</span></li>
+      <li><span class="v">125/125</span><span><code>IconButton</code>s carrying a tooltip</span></li>
+      <li><span class="v">1,452</span><span>localisation call sites across 123 files, against a 973-key ARB catalogue</span></li>
+      <li><span class="v">25 MB</span><span>kept out of the install — <code>pubspec</code> ships only <code>assets/images/</code>, Bible DB downloads at runtime</span></li>
+      <li><span class="v">✓</span><span>startup staged deliberately — Bible DB init is fire-and-forget, search isolate pre-warms post-frame</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Findings</h2>
+    <p class="sublede">
+      01–09 are the first pass, 17 September, with the seven that have since been fixed removed.
+      10–16 are a second pass on 29 September covering migrations and upgrade, sync under adverse
+      conditions, failure behaviour, security beyond storage, accessibility at large type, and copy.
+      Both passes are static plus test-harness work on this machine. <strong>Not reached by either:</strong>
+      device profiling and frame timing, screen readers, a real network being interrupted, and a genuine
+      old-schema database file — the migration chain was read and its steps counted, not replayed against
+      a database built by an older build.
+    </p>
+
+    <div class="ledger">
+      <span class="tally"><i class="dot" style="background:var(--sev-high)"></i><span class="c">3</span><span class="l">High</span></span>
+      <span class="tally"><i class="dot" style="background:var(--sev-med)"></i><span class="c">7</span><span class="l">Medium</span></span>
+      <span class="tally"><i class="dot" style="background:var(--sev-low)"></i><span class="c">6</span><span class="l">Low</span></span>
+    </div>
+
+    <!-- ===== HIGH ===== -->
+
+    <article class="find sev-high">
+      <div class="stripe"></div>
+      <div class="body">
+        <div class="find-head">
+          <span class="fno">01</span>
+          <span class="badge">High</span>
+          <h3>Refresh tokens sit in plaintext SharedPreferences, and Android backs them up</h3>
+          <span class="tag">Security</span>
+        </div>
+        <p class="loc">lib/core/sync/services/auth_service.dart:113 · android/app/src/main/AndroidManifest.xml</p>
+        <p>
+          <code>saveToken()</code> writes the whole <code>AuthToken</code> — access <em>and</em> refresh token —
+          as <code>jsonEncode</code>d text into <code>SharedPreferences</code>.
+          <code>flutter_secure_storage</code> is not in <code>pubspec.yaml</code>, so nothing reaches
+          Keychain or Keystore.
+        </p>
+        <p>
+          The manifest sets neither <code>android:allowBackup</code> nor <code>dataExtractionRules</code>,
+          so it defaults to <code>true</code>. The backing XML — refresh token included — is swept into
+          Android auto-backup and into <code>adb backup</code>. A refresh token is a long-lived credential:
+          whoever holds it can mint access tokens until it is explicitly revoked server-side.
+        </p>
+        <p class="fix"><b>Fix</b>
+          Move the token pair to <code>flutter_secure_storage</code>, and set
+          <code>android:allowBackup="false"</code> (or exclude the prefs file via
+          <code>dataExtractionRules</code>). Migrate existing users by reading the old key once,
+          re-writing it securely, then deleting it.
+        </p>
+      </div>
+    </article>
+
+    <article class="find sev-high">
+      <div class="stripe"></div>
+      <div class="body">
+        <div class="find-head">
+          <span class="fno">02</span>
+          <span class="badge">High</span>
+          <h3>The local database is unencrypted, and it holds the most sensitive content in the app</h3>
+          <span class="tag">Security</span>
+        </div>
+        <p class="loc">lib/core/database/sync_database.dart · pubspec.yaml</p>
+        <p>
+          There is no SQLCipher dependency and no <code>PRAGMA key</code> anywhere in the database layer.
+          Every note, prayer, prayer log, person record and Bible bookmark is stored as plaintext SQLite.
+        </p>
+        <p>
+          This app's data is unusually personal — private prayers, named people, spiritual journaling.
+          It inherits the same <code>allowBackup</code> problem as the token above, so the entire corpus
+          leaves the device in backups. This is a product-risk call as much as a technical one.
+        </p>
+        <p class="fix"><b>Fix</b>
+          At minimum, close the backup escape hatch alongside finding 01. If the threat model includes a
+          lost or shared device, encrypt at rest with <code>sqlcipher_flutter_libs</code> and a
+          Keystore-held key — plan it as a migration, since it rewrites the database file.
+        </p>
+      </div>
+    </article>
+
+    
+
+    <!-- ===== MEDIUM ===== -->
+
+    
+    <article class="find sev-med">
+      <div class="stripe"></div>
+      <div class="body">
+        <div class="find-head">
+          <span class="fno">05</span>
+          <span class="badge">Medium</span>
+          <h3>Reactive queries are almost entirely unbounded</h3>
+          <span class="tag">Performance</span>
+        </div>
+        <p class="loc">lib/core/sync/repositories/ · 45 watch() vs 4 limit()</p>
+        <p>
+          The repository layer exposes 45 <code>.watch()</code> streams and applies
+          <code>.limit()</code> in only 4 places. Providers such as <code>notesStreamProvider</code>
+          therefore hydrate the user's entire table into memory, and re-emit the whole list whenever
+          any single row changes.
+        </p>
+        <p>
+          Every write — including one arriving from sync — re-runs the query, re-materialises the
+          list, and rebuilds each screen watching it. Cost is proportional to total corpus size
+          rather than to what is on screen.
+        </p>
+        <p>
+          <b>Already changed.</b> Two cheaper parts of this are done. The list-backing reads no
+          longer decode each row's per-field merge timestamps — measured at 8.3ms per five autosaves
+          over a thousand rows — and the note editor's autosave debounce went from 300ms to one
+          second, which cuts the re-delivery rate during typing by more than three. A
+          <code>.distinct()</code> filter was investigated and rejected: every write bumps both
+          <code>updatedAt</code> and <code>version</code>, so consecutive emissions genuinely
+          differ and the filter would never fire. <code>autoDispose</code> was rejected for the same
+          kind of reason — <code>StatefulShellRoute.indexedStack</code> keeps every visited tab
+          mounted, so the streams stay subscribed for the life of the process regardless.
+        </p>
+        <p class="fix"><b>Fix — what is left</b>
+          Page the list-backing streams (a <code>limit</code> tied to the scroll position), and for
+          counts use a <code>COUNT(*)</code> watch instead of watching rows and calling
+          <code>.length</code>. Neither of the changes above reduces the number of rows a query
+          returns, which is what the 45-vs-4 ratio above is actually about.
+        </p>
+      </div>
+    </article>
+
+    
+
+    
+
+    <article class="find sev-med">
+      <div class="stripe"></div>
+      <div class="body">
+        <div class="find-head">
+          <span class="fno">06</span>
+          <span class="badge">Medium</span>
+          <h3>Nineteen files exceed 800 lines, concentrated in screens that mix four concerns</h3>
+          <span class="tag">Maintainability</span>
+        </div>
+        <p class="loc">19 files &gt; 800 LOC · 44 files &gt; 500 LOC</p>
+        <p>
+          <code>notes_home_screen.dart</code> (1,881 lines) holds the folder tree, the notes list,
+          smart collections, filtering, sorting, multi-select and the trash view across just two
+          classes. <code>group_detail_screen.dart</code> (2,038) spreads its six tabs over twelve
+          classes and twenty-seven private methods — roughly seventy-five lines apiece.
+        </p>
+        <p>
+          The consequence is the one already visible above: because everything shares one
+          <code>build()</code>, unrelated state changes trigger the expensive tree and list work.
+          Splitting the file is what makes finding 05 straightforward rather than delicate.
+        </p>
+        <p class="fix"><b>Fix</b>
+          Extract each section into its own <code>ConsumerWidget</code> so rebuilds scope naturally.
+          Start with the two sections named in finding 05 — the refactor and the performance
+          fix are the same edit.
+        </p>
+      </div>
+    </article>
+
+    <!-- ===== LOW ===== -->
+
+    
+
+    <article class="find sev-low">
+      <div class="stripe"></div>
+      <div class="body">
+        <div class="find-head">
+          <span class="fno">07</span>
+          <span class="badge">Low</span>
+          <h3>Nineteen files still carry hardcoded strings, and a sweep will not fit all of them</h3>
+          <span class="tag">i18n</span>
+        </div>
+        <p class="loc">19 files with no l10n reference · 1,452 call sites against a 973-key catalogue</p>
+        <p>Every file that renders UI chrome and has a <code>BuildContext</code> has been swept. What is left divides three ways, and only one of them is a sweep.</p>
+        <p><b>Content, not chrome.</b> <code>daily_scripture_widget.dart</code> holds seventeen verses and their references; <code>bible_books.dart</code> names the sixty-six books; <code>suggested_prayers.dart</code> is the local default for a <em>remote-config</em> key. A translator should not be translating scripture — a localised build swaps Bible translation and takes its prayer copy from the server.</p>
+        <p><b>Not user-facing.</b> <code>watch_bridge_service.dart</code>, <code>widget_data_publisher.dart</code> and several models hold log lines and debug output.</p>
+        <p><b>The real remainder.</b> <code>auth_providers.dart</code> builds fourteen English error strings — &ldquo;Login failed&rdquo;, &ldquo;This email is already registered&rdquo; — inside a provider with no context, and sets them straight into <code>AsyncValue.error</code> for a screen to render. <code>UserFacingError</code> does the same thing one layer up. Localising these means the provider raising a typed error and the screen choosing the copy, which is an error-handling change rather than a string sweep.</p>
+        <p class="fix"><b>Fix</b> Give the auth and load paths an error type per failure, and let the screen pick the wording. Leave the scripture, the book names and the remote-config defaults alone — they are data, and the sweep would make them worse.</p>
+      </div>
+    </article>
+
+    
+      </section>
+
+  <section>
+    <h2>Where the weight sits</h2>
+    <p class="sublede">
+      The chart below is the shape behind finding 06 — file size concentrated in a few
+      screens.
+    </p>
+
+    <figure>
+      <figcaption>Largest source files, lines (generated and localisation files excluded)</figcaption>
+      <div class="bars">
+        <div class="bar-row"><span class="bar-lab">sync_engine.dart</span><span class="bar-track"><span class="bar-fill" style="width:100.0%"></span><span class="bar-val">3,389</span></span></div>
+        <div class="bar-row"><span class="bar-lab">note_editor_provider.dart</span><span class="bar-track"><span class="bar-fill" style="width:70.8%"></span><span class="bar-val">2,400</span></span></div>
+        <div class="bar-row"><span class="bar-lab">group_detail_screen.dart</span><span class="bar-track"><span class="bar-fill" style="width:60.1%"></span><span class="bar-val">2,038</span></span></div>
+        <div class="bar-row"><span class="bar-lab">sync_database.dart</span><span class="bar-track"><span class="bar-fill" style="width:58.4%"></span><span class="bar-val">1,979</span></span></div>
+        <div class="bar-row"><span class="bar-lab">prayer_detail_screen.dart</span><span class="bar-track"><span class="bar-fill" style="width:56.7%"></span><span class="bar-val">1,923</span></span></div>
+        <div class="bar-row"><span class="bar-lab">notes_home_screen.dart</span><span class="bar-track"><span class="bar-fill" style="width:56.3%"></span><span class="bar-val">1,909</span></span></div>
+        <div class="bar-row"><span class="bar-lab">sync_providers.dart</span><span class="bar-track"><span class="bar-fill" style="width:45.7%"></span><span class="bar-val">1,550</span></span></div>
+        <div class="bar-row"><span class="bar-lab">app_theme.dart</span><span class="bar-track"><span class="bar-fill" style="width:39.4%"></span><span class="bar-val">1,335</span></span></div>
+      </div>
+    </figure>
+
+    
+  </section>
+
+  <section>
+    <h2>Work plan — for review</h2>
+    <p class="sublede">
+      Every one of the 5 findings maps to a task below. Phases A–E are bounded and
+      verifiable against the existing 692-test suite. Phase F is structural and wants an explicit
+      decision, because it touches the screen with the most state.
+    </p>
+
+    <div class="plan-sum">
+      <span class="tally"><i class="dot" style="background:var(--sev-good)"></i><span class="c">7</span><span class="l">Ready to start</span></span>
+      <span class="tally"><i class="dot" style="background:var(--sev-med)"></i><span class="c">2</span><span class="l">Need your call</span></span>
+      <span class="tally"><i class="dot" style="background:var(--ink-3)"></i><span class="c">1</span><span class="l">Parked</span></span>
+    </div>
+
+    <!-- PHASE A -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">A</span>
+        <h3>Close the credential exposure</h3>
+        <span class="pnote">~half a day</span>
+      </div>
+
+      <div class="task">
+        <span class="box"></span>
+        <span class="tid">T01</span>
+        <div class="main">
+          <div class="tt">Turn off Android backup and add extraction rules</div>
+          <p class="td">
+            Set <code>android:allowBackup="false"</code> and declare
+            <code>dataExtractionRules</code>. This single change closes the export path for both
+            the refresh token and the entire unencrypted notes database — it is the highest
+            risk-to-effort ratio in the whole list.
+          </p>
+          <p class="tf">android/app/src/main/AndroidManifest.xml (+ new xml/data_extraction_rules.xml)</p>
+          <div class="chips">
+            <span class="chip cov">Covers 01 · 02</span>
+            <span class="chip">Minutes</span>
+            <span class="chip r-low">Low risk</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="task">
+        <span class="box"></span>
+        <span class="tid">T02</span>
+        <div class="main">
+          <div class="tt">Move the token pair into <code>flutter_secure_storage</code></div>
+          <p class="td">
+            Store the access and refresh tokens in Keychain / Keystore instead of
+            <code>SharedPreferences</code>, with a read-once migration so existing installs are not
+            signed out on upgrade.
+          </p>
+          <p class="flag"><b>Design wrinkle worth knowing before you approve</b>
+            <code>AuthService</code> is constructed synchronously from a <code>SharedPreferences</code>
+            instance resolved in <code>main()</code>, and <code>_loadToken()</code> runs in its
+            constructor. Secure storage is async-only, so this needs the token read hoisted into the
+            existing <code>Future.wait</code> in <code>main()</code> and passed in — not a drop-in
+            swap of the storage call.
+          </p>
+          <p class="tf">pubspec.yaml · lib/core/sync/services/auth_service.dart · lib/main.dart · lib/core/sync/providers/sync_providers.dart</p>
+          <div class="chips">
+            <span class="chip cov">Covers 01</span>
+            <span class="chip">Half a day</span>
+            <span class="chip r-med">Medium risk — auth path</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    
+
+    <!-- PHASE B -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">B</span>
+        <h3>Say the true thing</h3>
+        <span class="pnote">~1 day</span>
+      </div>
+    </div>
+
+    <!-- PHASE C -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">C</span>
+        <h3>Performance</h3>
+        <span class="pnote">~1 day</span>
+      </div>
+
+      
+
+      
+    </div>
+
+    <!-- PHASE D -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">D</span>
+        <h3>Accessibility</h3>
+        <span class="pnote">~1.25 days</span>
+      </div>    </div>
+
+    <!-- PHASE E -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">E</span>
+        <h3>Hygiene</h3>
+        <span class="pnote">~1 day</span>
+      </div>
+
+      
+
+      <div class="task">
+        <span class="box"></span>
+        <span class="tid">T12</span>
+        <div class="main">
+          <div class="tt">Give the auth and load failures an error type</div>
+          <p class="td">Replace the English strings built inside providers with a typed failure the screen maps to copy. The remaining hardcoded files are content or log output and are deliberately out of scope.</p>
+          <p class="tf">lib/features/auth/presentation/providers/auth_providers.dart · lib/core/services/user_facing_error.dart</p>
+          <div class="chips">
+            <span class="chip cov">Covers 07</span>
+            <span class="chip">1 day</span>
+            <span class="chip r-med">Medium risk — auth path</span>
+          </div>
+        </div>
+      </div>
+
+      
+      
+    </div>
+
+    <!-- PHASE F -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">F</span>
+        <h3>Structural — needs your decision</h3>
+        <span class="pnote">~5 days</span>
+      </div>
+
+      <div class="task">
+        <span class="box"></span>
+        <span class="tid">T15</span>
+        <div class="main">
+          <div class="tt">Split <code>notes_home_screen.dart</code> into per-section widgets</div>
+          <p class="td">
+            Extract the folder tree, notes list, smart collections, filter bar and trash view into
+            their own <code>ConsumerWidget</code>s so rebuilds scope naturally. This is the same edit
+            that makes T05 and T06 clean rather than delicate — doing those two first and this one
+            never is a legitimate choice, it just leaves them as patches on a 2,016-line file.
+          </p>
+          <p class="tf">lib/features/notes/presentation/screens/notes_home_screen.dart (2,016 lines)</p>
+          <div class="chips">
+            <span class="chip cov">Covers 06</span>
+            <span class="chip">2–3 days</span>
+            <span class="chip r-high">High risk — thin test cover here</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="task">
+        <span class="box"></span>
+        <span class="tid">T16</span>
+        <div class="main">
+          <div class="tt">Page the unbounded watch streams</div>
+          <p class="td">
+            Add a <code>limit</code> tied to scroll position on the list-backing streams, and swap
+            the count providers to a <code>COUNT(*)</code> watch rather than watching rows and taking
+            <code>.length</code>. Best done after T14, which supplies the provider structure it needs.
+          </p>
+          <p class="tf">lib/core/sync/repositories/ — 45 watch() sites</p>
+          <div class="chips">
+            <span class="chip cov">Covers 05</span>
+            <span class="chip">2–3 days</span>
+            <span class="chip r-high">High risk — broad surface</span>
+          </div>
+        </div>
+      </div>
+
+      
+    </div>
+
+    <!-- PARKED -->
+    <div class="phase">
+      <div class="phase-head">
+        <span class="pid">—</span>
+        <h3>Parked</h3>
+        <span class="pnote">Decision 17 Sep 2026</span>
+      </div>
+
+      <div class="task parked">
+        <span class="box"></span>
+        <span class="tid">P01</span>
+        <div class="main">
+          <div class="tt">SQLCipher encryption for the local database</div>
+          <p class="td">
+            Parked by decision. T01 closes the backup extraction path, which is the vector that
+            applies without physical access to the device. What stays open is the lost-or-rooted
+            device case: notes, prayers and people remain readable on disk. Revisit if the threat
+            model changes — the work is a keyed <code>sqlcipher_flutter_libs</code> swap plus a
+            one-time migration that rewrites every user's database file, so it needs a verify and
+            rollback step.
+          </p>
+          <p class="tf">pubspec.yaml · lib/core/database/sync_database.dart · new migration</p>
+          <div class="chips">
+            <span class="chip cov">Covers 02 (remainder)</span>
+            <span class="chip">Parked</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    Static audit of <span class="mono">d:\Work\PersonalNotify\notify</span> at Flutter analyzer-clean state, 17 September 2026.<br>
+    Evidence: <span class="mono">flutter analyze</span> (clean) · <span class="mono">flutter test</span> (692 passed) · source scan of 471 non-generated Dart files, 107,824 lines.<br>
+    Findings are from static reading only — no profiling run, no device trace. Performance claims describe algorithmic cost, not measured frame times.
+  </footer>
+
+</div>
+</body>
+</html>

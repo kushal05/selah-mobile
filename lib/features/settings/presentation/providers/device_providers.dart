@@ -6,6 +6,7 @@ import '../../domain/models/device.dart';
 
 /// Provider for the device API service
 final deviceApiServiceProvider = Provider<DeviceApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);

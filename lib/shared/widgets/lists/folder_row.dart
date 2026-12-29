@@ -1,13 +1,25 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../l10n/l10n.dart';
 
 import '../../../core/sync/models/folder_model.dart';
+import '../../../core/theme/theme_colors.dart';
 
 /// Displays a folder item in the notes list with hierarchical support
 class FolderRow extends StatelessWidget {
   final String title;
-  final int noteCount;
+  /// Null when the notes could not be read.
+  ///
+  /// It was a plain int defaulting to zero from `valueOrNull ?? []`, so a
+  /// failed read labelled every folder "0 notes" — a count of the user's own
+  /// work, stated from a query that never returned.
+  final int? noteCount;
+
+  /// Whether the notes read actually failed, as opposed to not having
+  /// returned yet. Both leave [noteCount] null, but only one of them is
+  /// something to tell the user: every cold open passes through the other.
+  final bool countFailed;
   final int? folderCount;
   final int depth;
   final bool isExpanded;
@@ -30,6 +42,7 @@ class FolderRow extends StatelessWidget {
     this.hasChildren = false,
     this.visibility,
     this.accentColor,
+    this.countFailed = false,
     this.onTap,
     this.onExpandToggle,
     this.onLongPress,
@@ -42,8 +55,19 @@ class FolderRow extends StatelessWidget {
     // Calculate indentation based on depth (16dp per level)
     final double indentation = 16.0 + (depth * 16.0);
 
+    final accent = accentColor ?? AppTheme.brandPurple;
+
     return Material(
-      color: isActive ? Colors.grey.shade100 : Colors.transparent,
+      // A tint of the folder's own accent, not Colors.grey.shade100.
+      //
+      // That literal is a light grey whatever the theme, so a selected folder
+      // in dark mode was a near-white band across the list. A tint composites
+      // over whichever ground is behind it and lands correctly in both, and
+      // picking up the accent the row already uses for its icon says
+      // "selected" rather than merely "different".
+      color: isActive
+          ? accent.withValues(alpha: AppTheme.alphaLight)
+          : Colors.transparent,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
@@ -59,9 +83,12 @@ class FolderRow extends StatelessWidget {
               Icon(
                 isActive ? Icons.folder_open_rounded : Icons.folder_rounded,
                 size: 24,
+                // accentInk, not the raw accent: this is a glyph drawn on
+                // the row, and the raw brand colours do not all clear 3:1 on
+                // both grounds.
                 color: isActive
-                    ? (accentColor ?? AppTheme.brandPurple)
-                    : (accentColor ?? AppTheme.brandPurple).withValues(alpha: 0.8),
+                    ? context.accentInk(accent)
+                    : context.accentInk(accent).withValues(alpha: 0.8),
               ),
               const SizedBox(width: 12),
 
@@ -89,16 +116,16 @@ class FolderRow extends StatelessWidget {
                           Icon(
                             visibility!.icon,
                             size: 14,
-                            color: Colors.grey.shade500,
+                            color: context.mutedText,
                           ),
                         ],
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _buildMetaText(),
+                      _buildMetaText(context),
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.grey,
+                        color: context.mutedText,
                       ),
                     ),
                   ],
@@ -107,17 +134,23 @@ class FolderRow extends StatelessWidget {
 
               // Expand/collapse chevron (only if has children)
               if (hasChildren)
-                GestureDetector(
-                  onTap: onExpandToggle,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Icon(
-                      isExpanded
-                          ? Icons.expand_more_rounded
-                          : Icons.chevron_right_rounded,
-                      size: 20,
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                Semantics(
+                  button: true,
+                  label: isExpanded
+                      ? l10n(context).collapseFolder
+                      : l10n(context).expandFolder,
+                  child: GestureDetector(
+                    onTap: onExpandToggle,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Icon(
+                        isExpanded
+                            ? Icons.expand_more_rounded
+                            : Icons.chevron_right_rounded,
+                        size: 20,
+                        color: context.mutedText,
+                      ),
                     ),
                   ),
                 ),
@@ -128,10 +161,18 @@ class FolderRow extends StatelessWidget {
     );
   }
 
-  String _buildMetaText() {
-    if (folderCount != null && folderCount! > 0) {
-      return '$folderCount folders • $noteCount notes';
-    }
-    return '$noteCount notes';
+  String _buildMetaText(BuildContext context) {
+    // Three states, not two. A null count that merely has not arrived says
+    // nothing at all — announcing "Count unavailable" on every cold open is a
+    // failure message the widget then has to retract.
+    final String? notes = noteCount != null
+        ? '$noteCount notes'
+        : countFailed
+            ? l10n(context).countUnavailable
+            : null;
+    final folders =
+        folderCount != null && folderCount! > 0 ? '$folderCount folders' : null;
+
+    return [folders, notes].whereType<String>().join(' • ');
   }
 }

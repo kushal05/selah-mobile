@@ -6,10 +6,12 @@ import '../../data/bible_database_service.dart';
 import '../../data/bible_repository.dart';
 import '../../data/bible_version_api_service.dart';
 import '../../data/bible_version_state_repository.dart';
+import '../../data/bible_version_updates.dart';
 import '../../domain/models/bible_book_entity.dart';
 import '../../domain/models/bible_verse_entity.dart';
 import '../../domain/models/bible_version_info.dart';
 import '../../domain/services/verse_lookup_service.dart';
+import '../../domain/services/verse_spans.dart';
 
 // =============================================================================
 // Core service providers
@@ -100,6 +102,34 @@ final bibleVersesProvider = Provider.family<List<BibleVerseEntity>,
   );
 });
 
+/// Where [translation] files the passages it runs together: under their first
+/// verse, their last, or nowhere because it merges none. Read once per version
+/// from the shape of its file; [VerseKeying.single] when that cannot be read.
+final bibleVerseKeyingProvider =
+    Provider.family<VerseKeying, String>((ref, translation) {
+  final repo = ref.watch(bibleRepositoryProvider);
+  if (!ref.watch(bibleDatabaseServiceProvider).isOpen) {
+    return VerseKeying.single;
+  }
+  final stats = repo.getKeyingStats(translation);
+  return stats == null ? VerseKeying.single : classifyKeying(stats);
+});
+
+/// A chapter's rows in one version, each with the verses it covers: "1–2" where
+/// the version runs them together, a single verse otherwise.
+final bibleVerseSpansProvider = Provider.family<List<VerseSpan>,
+    ({int bookId, int chapter, String translation})>((ref, params) {
+  final rows = ref.watch(bibleVersesProvider(params));
+  final keying = ref.watch(bibleVerseKeyingProvider(params.translation));
+  // Only a version filed by first verse needs to know where the chapter ends.
+  final chapterEnd = keying == VerseKeying.first
+      ? ref
+          .watch(bibleRepositoryProvider)
+          .getChapterEnd(bookId: params.bookId, chapter: params.chapter)
+      : null;
+  return spansFor(rows, keying, chapterEnd: chapterEnd ?? 0);
+});
+
 /// Available translations in the database.
 final bibleTranslationsProvider = Provider<List<String>>((ref) {
   final repo = ref.watch(bibleRepositoryProvider);
@@ -129,6 +159,24 @@ final bibleVersionStateRepositoryProvider =
   return BibleVersionStateRepository(ref.watch(syncDatabaseProvider));
 });
 
+/// What was installed of each version, to tell when the host has a newer file.
+final bibleVersionStampsProvider = Provider<BibleVersionStamps>(
+    (ref) => BibleVersionStamps(ref.watch(sharedPreferencesProvider)));
+
+final bibleVersionUpdateCheckerProvider = Provider<BibleVersionUpdateChecker>(
+    (ref) => BibleVersionUpdateChecker(ref.watch(bibleVersionStampsProvider)));
+
+/// Codes of the installed versions that have a newer file on the host.
+///
+/// One HEAD request each, made when the versions screen opens. A version that
+/// cannot be reached is simply not listed.
+final bibleVersionUpdatesProvider = FutureProvider<Set<String>>((ref) async {
+  final versions = ref.watch(bibleVersionStatesProvider).valueOrNull ?? const [];
+  final installed = versions.where((v) => v.isDownloaded).toList();
+  if (installed.isEmpty) return const {};
+  return ref.read(bibleVersionUpdateCheckerProvider).check(installed);
+});
+
 /// All available Bible versions from the local cache, ordered by sort_order.
 /// Includes downloaded state derived from [bibleTranslationsProvider].
 final bibleVersionStatesProvider =
@@ -146,13 +194,30 @@ final bibleVersionStatesProvider =
           .toList());
 });
 
-/// The code of the user's chosen default translation (e.g. 'NKJV').
+/// The version to open a chapter in. Waits for the version list: until that has
+/// been read the default is a stand-in (NKJV), so a chapter opened right after
+/// launch came up in the wrong version. Pass `ref.read`.
+Future<String> loadDefaultBibleVersion(
+    T Function<T>(ProviderListenable<T> provider) read) async {
+  if (!read(bibleVersionStatesProvider).hasValue) {
+    try {
+      await read(bibleVersionStatesProvider.future);
+    } catch (_) {
+      // Unreadable list: open in the stand-in rather than not at all.
+    }
+  }
+  return read(defaultBibleVersionProvider);
+}
+
+/// The code of the user's chosen default translation (e.g. 'NKJV'), or of an
+/// installed one while that is not installed: it would open an empty chapter.
 /// Falls back to 'NKJV' if no default has been set yet.
 final defaultBibleVersionProvider = Provider<String>((ref) {
   final versions = ref.watch(bibleVersionStatesProvider).valueOrNull ?? [];
-  return versions.firstWhere((v) => v.isDefault, orElse: () {
-    // Fallback: first downloaded version, then first available, then NKJV.
-    final downloaded = versions.where((v) => v.isDownloaded).toList();
+  final downloaded = versions.where((v) => v.isDownloaded);
+  // While the Bible is closed nothing counts as downloaded.
+  return (downloaded.isEmpty ? versions : downloaded)
+      .firstWhere((v) => v.isDefault, orElse: () {
     if (downloaded.isNotEmpty) return downloaded.first;
     if (versions.isNotEmpty) return versions.first;
     return const BibleVersionInfo(

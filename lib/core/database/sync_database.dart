@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
+import 'tables/failed_remote_ops_table.dart';
 import 'tables/folders_table.dart';
 import 'tables/sync_notes_table.dart';
 import 'tables/note_blocks_table.dart';
@@ -37,10 +39,15 @@ import 'tables/sync_promise_tags_table.dart';
 import 'tables/sync_prayer_tags_table.dart';
 import 'tables/sync_prayer_people_table.dart';
 import 'tables/sync_song_tags_table.dart';
+import 'tables/sync_song_folders_table.dart';
 import 'tables/pending_group_members_table.dart';
 import 'tables/note_revisions_table.dart';
 import 'tables/promise_prayer_links_table.dart';
 import 'tables/bible_highlights_table.dart';
+import 'tables/bible_verse_notes_table.dart';
+import 'tables/highlight_palettes_table.dart';
+import 'tables/reading_plans_table.dart';
+import 'tables/verse_lists_table.dart';
 import 'tables/entity_access_table.dart';
 import 'tables/document_operations_table.dart';
 import 'tables/share_codes_table.dart';
@@ -69,6 +76,7 @@ part 'sync_database.g.dart';
 /// MongoDB is an eventually consistent replica.
 @DriftDatabase(
   tables: [
+    FailedRemoteOps,
     Folders,
     SyncNotes,
     NoteBlocks,
@@ -113,6 +121,7 @@ part 'sync_database.g.dart';
     PromisePrayerLinks,
     // v19 tables (local-only, not synced)
     BibleHighlights,
+    BibleVerseNotes,
     // v21 tables — ACL + CRDT foundation
     EntityAccess,
     DocumentOperations,
@@ -130,6 +139,14 @@ part 'sync_database.g.dart';
     HabitLogs,
     // v29 tables — Bible version state registry (local-only)
     BibleVersionStates,
+    // v38 tables — songs in several songbooks
+    SyncSongFolders,
+    // v42 tables — highlight colours, verse lists, reading plans
+    HighlightPalettes,
+    VerseLists,
+    VerseListItems,
+    ReadingPlans,
+    ReadingPlanProgress,
   ],
 )
 class SyncDatabase extends _$SyncDatabase {
@@ -139,12 +156,30 @@ class SyncDatabase extends _$SyncDatabase {
   SyncDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 32;
+  // v37 adds idx_note_tags_note. No step of its own: createIndexes() runs
+  // at the end of every upgrade, so bumping the version is what delivers
+  // the index to devices that already have the app.
+  // v38 adds sync_song_folders (a song in several songbooks).
+  // v39 adds sync_song_tags.weight, for ranked song search.
+  // v40 adds bible_verse_notes (the notes written on a verse's sheet).
+  // v41 adds songs.catalog_song_id (the catalog song it was copied from).
+  // v42 adds the highlight palette, verse lists and reading plans.
+  int get schemaVersion => currentSchemaVersion;
+
+  /// Sent with each pull, so the server leaves out types this build cannot read.
+  static const currentSchemaVersion = 42;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (Migrator m) async {
           await m.createAll();
+
+          // Drift creates the tables; these indexes are raw SQL and are not
+          // declared to it, so nothing else would. Until this call existed a
+          // fresh install ran with two indexes instead of sixty-five, and
+          // every query below scanned: notes by user, a note's blocks, and
+          // the unsynced-oplog read every push cycle makes.
+          await createIndexes();
 
           // Initialize sync_state with single row
           await into(syncState).insert(
@@ -190,20 +225,16 @@ class SyncDatabase extends _$SyncDatabase {
 
           if (from < 3) {
             // Add user_id column to prayers, promises, people, songs
-            await customStatement(
-              "ALTER TABLE prayers ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default-user-id'",
-            );
-            await customStatement(
-              "ALTER TABLE promises ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default-user-id'",
-            );
-            await customStatement(
-              "ALTER TABLE people ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default-user-id'",
-            );
+            await _addColumn('prayers', 'user_id',
+                "user_id TEXT NOT NULL DEFAULT 'default-user-id'");
+            await _addColumn('promises', 'user_id',
+                "user_id TEXT NOT NULL DEFAULT 'default-user-id'");
+            await _addColumn('people', 'user_id',
+                "user_id TEXT NOT NULL DEFAULT 'default-user-id'");
             // Songs table may already have user_id if created fresh at v3
             // For users upgrading from v2, add the column
-            await customStatement(
-              "ALTER TABLE songs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default-user-id'",
-            );
+            await _addColumn('songs', 'user_id',
+                "user_id TEXT NOT NULL DEFAULT 'default-user-id'");
           }
 
           if (from < 4) {
@@ -395,23 +426,18 @@ class SyncDatabase extends _$SyncDatabase {
 
           if (from < 18) {
             // Field-level merge: add fieldUpdatedAt to sync entities.
-            await customStatement(
-              "ALTER TABLE sync_notes ADD COLUMN field_updated_at TEXT NOT NULL DEFAULT '{}'",
-            );
-            await customStatement(
-              "ALTER TABLE prayers ADD COLUMN field_updated_at TEXT NOT NULL DEFAULT '{}'",
-            );
-            await customStatement(
-              "ALTER TABLE user_profiles ADD COLUMN field_updated_at TEXT NOT NULL DEFAULT '{}'",
-            );
-            await customStatement(
-              "ALTER TABLE groups ADD COLUMN field_updated_at TEXT NOT NULL DEFAULT '{}'",
-            );
+            await _addColumn('sync_notes', 'field_updated_at',
+                "field_updated_at TEXT NOT NULL DEFAULT '{}'");
+            await _addColumn('prayers', 'field_updated_at',
+                "field_updated_at TEXT NOT NULL DEFAULT '{}'");
+            await _addColumn('user_profiles', 'field_updated_at',
+                "field_updated_at TEXT NOT NULL DEFAULT '{}'");
+            await _addColumn('groups', 'field_updated_at',
+                "field_updated_at TEXT NOT NULL DEFAULT '{}'");
 
             // Hybrid note model: add documentJson snapshot column.
-            await customStatement(
-              "ALTER TABLE sync_notes ADD COLUMN document_json TEXT",
-            );
+            await _addColumn('sync_notes', 'document_json',
+                "document_json TEXT");
 
             // Backfill documentJson from existing note blocks.
             await _backfillDocumentJson();
@@ -500,22 +526,22 @@ class SyncDatabase extends _$SyncDatabase {
             await m.createTable(feedbackAttachments);
 
             // New columns on feedback_threads (all nullable with defaults).
-            await customStatement(
-                "ALTER TABLE feedback_threads ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'");
-            await customStatement(
-                'ALTER TABLE feedback_threads ADD COLUMN unread_for_user INTEGER NOT NULL DEFAULT 0');
-            await customStatement(
-                'ALTER TABLE feedback_threads ADD COLUMN unread_for_admin INTEGER NOT NULL DEFAULT 0');
-            await customStatement(
-                'ALTER TABLE feedback_threads ADD COLUMN device_model TEXT');
-            await customStatement(
-                'ALTER TABLE feedback_threads ADD COLUMN os_version TEXT');
-            await customStatement(
-                'ALTER TABLE feedback_threads ADD COLUMN app_version TEXT');
+            await _addColumn('feedback_threads', 'priority',
+                "priority TEXT NOT NULL DEFAULT 'medium'");
+            await _addColumn('feedback_threads', 'unread_for_user',
+                "unread_for_user INTEGER NOT NULL DEFAULT 0");
+            await _addColumn('feedback_threads', 'unread_for_admin',
+                "unread_for_admin INTEGER NOT NULL DEFAULT 0");
+            await _addColumn('feedback_threads', 'device_model',
+                "device_model TEXT");
+            await _addColumn('feedback_threads', 'os_version',
+                "os_version TEXT");
+            await _addColumn('feedback_threads', 'app_version',
+                "app_version TEXT");
 
             // New column on feedback_messages.
-            await customStatement(
-                'ALTER TABLE feedback_messages ADD COLUMN has_attachments INTEGER NOT NULL DEFAULT 0');
+            await _addColumn('feedback_messages', 'has_attachments',
+                "has_attachments INTEGER NOT NULL DEFAULT 0");
 
             // Indexes for attachments and thread status.
             await customStatement('''
@@ -557,9 +583,8 @@ class SyncDatabase extends _$SyncDatabase {
               'promise_prayer_links', 'sync_song_tags',
             ];
             for (final table in tables) {
-              await customStatement(
-                'ALTER TABLE $table ADD COLUMN trashed_at INTEGER',
-              );
+              await _addColumn(
+                  table, 'trashed_at', 'trashed_at INTEGER');
             }
           }
 
@@ -653,18 +678,14 @@ class SyncDatabase extends _$SyncDatabase {
           if (from < 30) {
             // v30: Add sync fields to habit_logs so check-ins replicate across
             // devices. Existing rows get default values — updatedAt from createdAt.
-            await customStatement(
-              'ALTER TABLE habit_logs ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0',
-            );
-            await customStatement(
-              'ALTER TABLE habit_logs ADD COLUMN version INTEGER NOT NULL DEFAULT 1',
-            );
-            await customStatement(
-              'ALTER TABLE habit_logs ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0',
-            );
-            await customStatement(
-              'ALTER TABLE habit_logs ADD COLUMN trashed_at INTEGER',
-            );
+            await _addColumn('habit_logs', 'updated_at',
+                "updated_at INTEGER NOT NULL DEFAULT 0");
+            await _addColumn('habit_logs', 'version',
+                "version INTEGER NOT NULL DEFAULT 1");
+            await _addColumn('habit_logs', 'deleted',
+                "deleted INTEGER NOT NULL DEFAULT 0");
+            await _addColumn('habit_logs', 'trashed_at',
+                "trashed_at INTEGER");
 
             // Backfill updated_at from created_at for pre-sync rows.
             await customStatement(
@@ -684,9 +705,8 @@ class SyncDatabase extends _$SyncDatabase {
 
           if (from < 31) {
             // v31: Add notes column to songs for free-form notes/references.
-            await customStatement(
-              "ALTER TABLE songs ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
-            );
+            await _addColumn('songs', 'notes',
+                "notes TEXT NOT NULL DEFAULT ''");
           }
 
           if (from < 32) {
@@ -709,6 +729,165 @@ class SyncDatabase extends _$SyncDatabase {
               );
             }
           }
+
+          if (from < 33) {
+            // v33: Tags become lowercase, so "Faith" and "faith" stop being
+            // two tags. Normalising new writes does not touch what is already
+            // stored, so fold the existing ones together here.
+            await foldTagsToLowercase();
+          }
+
+          if (from < 34) {
+            // v34: Track remote operations whose apply keeps failing.
+            // The pull leaves the cursor alone on a retryable failure so the
+            // page is re-fetched rather than skipped; this bounds that so a
+            // permanently unapplyable operation cannot wedge sync forever.
+            await customStatement('''
+              CREATE TABLE IF NOT EXISTS failed_remote_ops (
+                op_id TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT NOT NULL DEFAULT '',
+                last_attempt_at INTEGER NOT NULL DEFAULT 0,
+                dead_lettered INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (op_id)
+              )
+            ''');
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_failed_remote_ops_dead '
+              'ON failed_remote_ops (dead_lettered)',
+            );
+          }
+
+          if (from < 35) {
+            // v35: Count push attempts per operation, so a rejected push can
+            // be retried and bounded instead of being dropped on the first
+            // failure.
+            final cols = await customSelect('PRAGMA table_info(oplog)').get();
+            final names = cols.map((r) => r.read<String>('name')).toSet();
+            if (!names.contains('push_attempts')) {
+              await customStatement(
+                'ALTER TABLE oplog ADD COLUMN push_attempts INTEGER NOT NULL '
+                'DEFAULT 0',
+              );
+            }
+            if (!names.contains('needs_rebase')) {
+              await customStatement(
+                'ALTER TABLE oplog ADD COLUMN needs_rebase INTEGER NOT NULL '
+                'DEFAULT 0',
+              );
+            }
+          }
+
+          if (from < 36) {
+            // v36: Per-field update timestamps for the multi-field entities
+            // that were still merging at record level, so two devices editing
+            // different fields of the same record both keep their change.
+            //
+            // Deliberately not every table: a junction row, an append-only
+            // log, or a record with one editable field gains nothing from
+            // per-field timestamps that `updated_at` does not already give.
+            for (final table in [
+              'people',
+              'promises',
+              'folders',
+              'songs',
+              'note_blocks',
+            ]) {
+              final cols = await customSelect(
+                'PRAGMA table_info($table)',
+              ).get();
+              final names = cols.map((r) => r.read<String>('name')).toSet();
+              if (!names.contains('field_updated_at')) {
+                await customStatement(
+                  'ALTER TABLE $table ADD COLUMN field_updated_at TEXT NOT '
+                  "NULL DEFAULT '{}'",
+                );
+              }
+            }
+          }
+
+          if (from < 38) {
+            // v38: song<->folder memberships, so one song can sit in several
+            // songbooks.
+            await m.createTable(syncSongFolders);
+            // Builds before v38 dropped song_folder operations at parse time
+            // and still advanced the cursor past them, so any membership made
+            // on another device is behind this device's cursor. Pull from
+            // the start once to fetch them; applying the rest is idempotent
+            // (version-guarded).
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(lastRemoteCursor: Value(null)),
+            );
+          }
+
+          if (from < 39) {
+            // v39: how strongly a song carries each tag, for ranking search.
+            await _addColumn('sync_song_tags', 'weight',
+                'weight INTEGER NOT NULL DEFAULT 2');
+            // Weights reach devices as song_tag updates. A build without the
+            // column applied those updates and had nowhere to keep the weight,
+            // and its cursor has moved past them. Pull from the start once so
+            // every link arrives with its weight (snapshots carry the column).
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(lastRemoteCursor: Value(null)),
+            );
+          }
+
+          if (from < 40) {
+            // v40: notes written on a Bible verse. Flutter-only entity type
+            // (bibleVerseNote) pending Worker support, same as highlights.
+            await m.createTable(bibleVerseNotes);
+            // Builds before v40 dropped every bible_highlight operation they
+            // pulled (the case only said `break`) and still advanced the cursor
+            // past them, so highlights made on another device are behind this
+            // device's cursor. Pull from the start once to fetch them; applying
+            // the rest is idempotent (version-guarded).
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(lastRemoteCursor: Value(null)),
+            );
+          }
+
+          if (from < 41) {
+            // v41: which catalog song a library song was copied from.
+            await _addColumn('songs', 'catalog_song_id', 'catalog_song_id TEXT');
+            // The column reaches devices inside song payloads. A build without
+            // it applied those songs and dropped the id, and its cursor has
+            // moved past them. Pull from the start once so every song arrives
+            // with it (snapshots carry the column).
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(lastRemoteCursor: Value(null)),
+            );
+          }
+
+          if (from < 42) {
+            // v42: highlight colours, verse lists and reading plans.
+            await m.createTable(highlightPalettes);
+            await m.createTable(verseLists);
+            await m.createTable(verseListItems);
+            await m.createTable(readingPlans);
+            await m.createTable(readingPlanProgress);
+            // Older builds never got these types and their cursor moved past
+            // them, so anything another device already synced is behind this
+            // one. Fetch just these, and keep the cursor: starting over reads a
+            // snapshot, which leaves out deletes this phone has not heard of,
+            // and what they deleted would stay here for good.
+            await _addColumn('sync_state', 'backfill_types',
+                'backfill_types TEXT');
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(
+                backfillTypes: Value('highlight_palette,verse_list,'
+                    'verse_list_item,reading_plan,reading_plan_progress'),
+              ),
+            );
+          }
+
+          // After every step, for the same reason as onCreate: the migration
+          // chain only ever created indexes for tables added from v26 on, so
+          // the oldest and busiest tables had none on any device. Every
+          // statement is IF NOT EXISTS, so running it each upgrade is free.
+          await createIndexes();
         },
         beforeOpen: (details) async {
           // Ensure sync_state row exists
@@ -1041,6 +1220,41 @@ class SyncDatabase extends _$SyncDatabase {
       ON sync_notes(updated_at)
     ''');
 
+    // Note tags, by note. Every per-note tag lookup filters on note_id, and so
+    // does the Untagged smart collection's join — which without this read
+    // every tag link for every note: 20ms at 1,000 notes, 322ms at 4,000,
+    // quadrupling each time the notebook doubled, against 1ms and 5ms with it.
+    // It matters most because that collection is a live query, re-run on every
+    // save while it is open. (note_id, deleted) rather than a partial index:
+    // the join puts `deleted = 0` in its ON clause, and SQLite will not always
+    // match a partial index's WHERE through a LEFT JOIN's condition.
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_note_tags_note
+      ON sync_note_tags(note_id, deleted)
+    ''');
+
+    // Song tags: a song's tags (result cards, editor) and a tag's songs (the
+    // tag filter). There were none, so both scanned every link.
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_song_tags_song
+      ON sync_song_tags(song_id, deleted)
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_song_tags_tag
+      ON sync_song_tags(tag_id, deleted)
+    ''');
+
+    // Song folders: a song's songbooks (detail screen, editor) and a
+    // songbook's songs (home list, search filter).
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_song_folders_song
+      ON sync_song_folders(song_id, deleted)
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_song_folders_folder
+      ON sync_song_folders(folder_id, deleted)
+    ''');
+
     // Note blocks indexes
     await customStatement('''
       CREATE INDEX IF NOT EXISTS idx_blocks_note
@@ -1273,6 +1487,16 @@ class SyncDatabase extends _$SyncDatabase {
       ON bible_highlights(book_id, chapter)
     ''');
 
+    // Verse lists and reading plans (v42)
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_verse_list_items_list
+      ON verse_list_items(list_id, position) WHERE deleted = 0
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_reading_plan_progress_plan
+      ON reading_plan_progress(plan_id) WHERE deleted = 0
+    ''');
+
     // Entity access indexes (v21 — ACL)
     await customStatement('''
       CREATE INDEX IF NOT EXISTS idx_entity_access_entity
@@ -1341,6 +1565,79 @@ class SyncDatabase extends _$SyncDatabase {
       OplogCompanion(
         failedAt: Value(TestClock.now()),
         failedReason: Value(reason),
+      ),
+    );
+  }
+
+  /// Counts another failed push for [opId] and returns the new total.
+  Future<int> incrementPushAttempts(String opId) async {
+    final row = await (select(
+      oplog,
+    )..where((o) => o.opId.equals(opId))).getSingleOrNull();
+    final attempts = (row?.pushAttempts ?? 0) + 1;
+    await (update(oplog)..where((o) => o.opId.equals(opId))).write(
+      OplogCompanion(pushAttempts: Value(attempts)),
+    );
+    return attempts;
+  }
+
+  /// Rewrites a queued operation's payload after it has been rebased.
+  ///
+  /// The oplog is append-only in spirit, but this operation has not been
+  /// accepted anywhere yet: it is still unsynced and is about to be pushed
+  /// again. Rewriting it in place keeps one operation per user edit, rather
+  /// than leaving a rejected twin behind for the user to wonder about.
+  Future<void> replaceOpPayload({
+    required String opId,
+    required String payloadJson,
+    required int entityVersion,
+  }) async {
+    await (update(oplog)..where((o) => o.opId.equals(opId))).write(
+      OplogCompanion(
+        payloadJson: Value(payloadJson),
+        entityVersion: Value(entityVersion),
+        pushAttempts: const Value(0),
+      ),
+    );
+  }
+
+  /// Flags [opId] as needing to be re-applied on top of the server's version.
+  Future<void> markOpNeedsRebase(String opId) async {
+    await (update(oplog)..where((o) => o.opId.equals(opId))).write(
+      const OplogCompanion(needsRebase: Value(true)),
+    );
+  }
+
+  /// Operations waiting to be rebased onto a newer server version.
+  Future<List<OplogData>> getOpsNeedingRebase() {
+    return (select(oplog)
+          ..where((o) => o.needsRebase.equals(true) & o.synced.equals(0))
+          ..orderBy([(o) => OrderingTerm.asc(o.timestamp)]))
+        .get();
+  }
+
+  /// Clears the rebase flag once the operation has been re-applied.
+  Future<void> clearNeedsRebase(String opId) async {
+    await (update(oplog)..where((o) => o.opId.equals(opId))).write(
+      const OplogCompanion(needsRebase: Value(false)),
+    );
+  }
+
+  /// Local changes the push gave up on, for the sync status screen.
+  Future<List<OplogData>> getQuarantinedOps() {
+    return (select(oplog)
+          ..where((o) => o.failedAt.isNotNull())
+          ..orderBy([(o) => OrderingTerm.desc(o.failedAt)]))
+        .get();
+  }
+
+  /// Puts a quarantined operation back in the queue for another try.
+  Future<void> requeueFailedOp(String opId) async {
+    await (update(oplog)..where((o) => o.opId.equals(opId))).write(
+      const OplogCompanion(
+        failedAt: Value(null),
+        failedReason: Value(null),
+        pushAttempts: Value(0),
       ),
     );
   }
@@ -1454,6 +1751,12 @@ class SyncDatabase extends _$SyncDatabase {
               st.deleted.equals(1) & st.updatedAt.isSmallerThanValue(cutoff)))
         .go();
 
+    // v38 tables
+    entitiesPurged += await (delete(syncSongFolders)
+          ..where((sf) =>
+              sf.deleted.equals(1) & sf.updatedAt.isSmallerThanValue(cutoff)))
+        .go();
+
     // v17 tables
     entitiesPurged += await (delete(promisePrayerLinks)
           ..where((l) =>
@@ -1465,6 +1768,30 @@ class SyncDatabase extends _$SyncDatabase {
           ..where((e) =>
               e.deleted.equals(1) & e.updatedAt.isSmallerThanValue(cutoff)))
         .go();
+
+    // v42 tables. What belongs to a deleted plan or list goes with it, and so
+    // does what is left of one the server has already forgotten: those rows are
+    // not deleted one by one. Before the first fetch of these types is through,
+    // the parent may just not be here yet.
+    for (final (child, parent, key) in const [
+      ('reading_plan_progress', 'reading_plans', 'plan_id'),
+      ('verse_list_items', 'verse_lists', 'list_id'),
+    ]) {
+      await customStatement(
+        'DELETE FROM $child WHERE $key IN '
+        '(SELECT id FROM $parent WHERE deleted = 1 AND updated_at < ?) '
+        'OR (updated_at < ? AND $key NOT IN (SELECT id FROM $parent) '
+        'AND EXISTS (SELECT 1 FROM sync_state WHERE backfill_types IS NULL '
+        'AND last_pull_timestamp IS NOT NULL))',
+        [cutoff, cutoff],
+      );
+    }
+    for (final table in ['reading_plans', 'verse_list_items', 'verse_lists']) {
+      entitiesPurged += await customUpdate(
+        'DELETE FROM $table WHERE deleted = 1 AND updated_at < ?',
+        variables: [Variable.withInt(cutoff)],
+      );
+    }
 
     // Clean up old document operations (local-only, no soft delete)
     await (delete(documentOperations)
@@ -1526,6 +1853,84 @@ class SyncDatabase extends _$SyncDatabase {
   }
 
   /// Get current sync state
+  /// Records that applying [opId] failed again, returning the new attempt
+  /// count. Called outside the pull's transaction so the tally survives the
+  /// rollback that the failure triggers.
+  Future<int> recordRemoteOpFailure({
+    required String opId,
+    required String entityType,
+    required String entityId,
+    required String error,
+    required int now,
+  }) async {
+    final existing = await (select(
+      failedRemoteOps,
+    )..where((f) => f.opId.equals(opId))).getSingleOrNull();
+    final attempts = (existing?.attempts ?? 0) + 1;
+
+    await into(failedRemoteOps).insertOnConflictUpdate(
+      FailedRemoteOpsCompanion.insert(
+        opId: opId,
+        entityType: entityType,
+        entityId: entityId,
+        attempts: Value(attempts),
+        // Bounded: a stack trace in a row the user may never read is not worth
+        // the space, and the full error is already in the log.
+        lastError: Value(
+          error.length > 500 ? '${error.substring(0, 500)}…' : error,
+        ),
+        lastAttemptAt: Value(now),
+      ),
+    );
+    return attempts;
+  }
+
+  /// Marks [opId] as given up on, so the next pull skips it and the cursor can
+  /// move past. The row stays so it can be reported and retried deliberately.
+  Future<void> deadLetterRemoteOp(String opId) async {
+    await (update(failedRemoteOps)..where((f) => f.opId.equals(opId))).write(
+      const FailedRemoteOpsCompanion(deadLettered: Value(true)),
+    );
+  }
+
+  /// Op ids the pull should skip rather than retry.
+  Future<Set<String>> getDeadLetteredOpIds() async {
+    final rows = await (select(
+      failedRemoteOps,
+    )..where((f) => f.deadLettered.equals(true))).get();
+    return rows.map((r) => r.opId).toSet();
+  }
+
+  /// Clears the failure record for [opId] once it finally applies.
+  Future<void> clearRemoteOpFailure(String opId) async {
+    await (delete(failedRemoteOps)..where((f) => f.opId.equals(opId))).go();
+  }
+
+  /// Clears the give-up flags on every inbound operation, so a following pull
+  /// will try them again.
+  ///
+  /// On its own this changes nothing: the cursor moved past these operations
+  /// when they were dead-lettered, so the server will not send them again. It
+  /// has to be paired with a cursor reset — see `SyncEngine.resetAndSync` —
+  /// which is why the UI presents retrying one of these as a full re-check.
+  Future<void> clearAllDeadLetters() async {
+    await (update(failedRemoteOps)..where((f) => f.deadLettered.equals(true)))
+        .write(
+          const FailedRemoteOpsCompanion(
+            deadLettered: Value(false),
+            attempts: Value(0),
+          ),
+        );
+  }
+
+  /// Everything the pull has given up on, for the sync status screen.
+  Future<List<FailedRemoteOp>> getDeadLetteredOps() {
+    return (select(failedRemoteOps)
+          ..where((f) => f.deadLettered.equals(true))
+          ..orderBy([(f) => OrderingTerm.desc(f.lastAttemptAt)]))
+        .get();
+  }
+
   Future<SyncStateData> getSyncState() async {
     return (select(syncState)..where((s) => s.id.equals(1))).getSingle();
   }
@@ -1534,7 +1939,161 @@ class SyncDatabase extends _$SyncDatabase {
   ///
   /// Called during logout / account switch so the next login starts
   /// with an empty local database and a fresh sync pull (cursor = null).
-  Future<void> clearAllUserData() async {
+  /// Folds tags that differ only by case into one, then lowercases the rest.
+  ///
+  /// Run once, at schema 33. Two things make this delicate:
+  ///
+  /// The survivor of each collision must be the *same row on every device*, or
+  /// two devices merge into different tags and then fight about it forever.
+  /// Oldest-then-id is a total order over rows that already agree across
+  /// devices, and it is the same order [TagRepository.getTagByName] resolves
+  /// with, so a lookup and a merge never disagree.
+  ///
+  /// The lowercasing happens in Dart, not in SQL. SQLite's LOWER() only folds
+  /// ASCII, so a Cyrillic or Greek tag would come back unchanged from SQL
+  /// while Dart's toLowerCase() folds it — and the stored value would then
+  /// never match what a lookup normalises to.
+  /// Adds a column unless the table already has it.
+  ///
+  /// `ALTER TABLE … ADD COLUMN` throws `duplicate column name` on a second
+  /// run, and a migration step that throws leaves the schema version where it
+  /// was — so the next launch retries the same step, hits the same column, and
+  /// the database never opens again. Ten of the sixteen steps that add columns
+  /// already checked; six did not. This is that check, written once.
+  ///
+  /// [definition] is everything after ADD COLUMN, so the caller keeps its type
+  /// and default: `_addColumn('songs', 'notes', "notes TEXT NOT NULL DEFAULT ''")`.
+  @visibleForTesting
+  Future<void> addColumnForTesting(
+          String table, String column, String definition) =>
+      _addColumn(table, column, definition);
+
+  Future<void> _addColumn(String table, String column, String definition) async {
+    final cols = await customSelect('PRAGMA table_info($table)').get();
+    final existing = cols.map((r) => r.read<String>('name')).toSet();
+    if (existing.contains(column)) return;
+    await customStatement('ALTER TABLE $table ADD COLUMN $definition');
+  }
+
+  @visibleForTesting
+  Future<void> foldTagsToLowercase() async {
+    final rows = await customSelect(
+      'SELECT id, user_id, name, created_at, version FROM sync_tags '
+      'WHERE deleted = 0 AND trashed_at IS NULL '
+      'ORDER BY created_at ASC, id ASC',
+    ).get();
+
+    // (userId, lowercased name) -> the rows carrying it, oldest first.
+    final groups = <String, List<QueryRow>>{};
+    for (final row in rows) {
+      final key =
+          '${row.read<String>('user_id')}\u0000${row.read<String>('name').trim().toLowerCase()}';
+      groups.putIfAbsent(key, () => []).add(row);
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    for (final group in groups.values) {
+      final survivor = group.first.read<String>('id');
+      final duplicates =
+          group.skip(1).map((r) => r.read<String>('id')).toList();
+
+      for (final tagId in duplicates) {
+        for (final (table, _) in _tagJunctionTables) {
+          // Point the relation at the survivor. Rewriting tag_id in place
+          // rather than inserting a replacement row keeps this free of
+          // generated ids, and every device computes the same survivor.
+          await customStatement(
+            'UPDATE $table SET tag_id = ?, updated_at = ?, '
+            'version = version + 1 WHERE tag_id = ? AND deleted = 0',
+            [survivor, now, tagId],
+          );
+        }
+        await customStatement(
+          'UPDATE sync_tags SET deleted = 1, updated_at = ?, '
+          'version = version + 1 WHERE id = ?',
+          [now, tagId],
+        );
+      }
+
+      // Re-pointing can leave one owner holding the survivor twice. Keep the
+      // lowest id and retire the rest, so a tag shows once per item.
+      if (duplicates.isNotEmpty) {
+        for (final (table, ownerColumn) in _tagJunctionTables) {
+          await customStatement(
+            'UPDATE $table SET deleted = 1, updated_at = ?, '
+            'version = version + 1 '
+            'WHERE deleted = 0 AND tag_id = ? AND id NOT IN ('
+            'SELECT MIN(id) FROM $table WHERE deleted = 0 AND tag_id = ? '
+            'GROUP BY $ownerColumn)',
+            [now, survivor, survivor],
+          );
+        }
+      }
+
+    }
+
+    // Lowercase everything else, trashed tags included. They are left out of
+    // the merging above — a tag in the bin has no relations to re-point — but
+    // restoring one later should not bring a capital letter back with it.
+    final remaining = await customSelect(
+      'SELECT id, name FROM sync_tags WHERE deleted = 0',
+    ).get();
+    for (final row in remaining) {
+      final stored = row.read<String>('name');
+      final normalised = stored.trim().toLowerCase();
+      if (stored == normalised) continue;
+      await customStatement(
+        'UPDATE sync_tags SET name = ?, updated_at = ?, '
+        'version = version + 1 WHERE id = ?',
+        [normalised, now, row.read<String>('id')],
+      );
+    }
+  }
+
+  /// Every junction table pointing at sync_tags, and the column naming the
+  /// tagged thing. Mirrors TagRepository's list; both exist because a merge
+  /// that forgets one leaves rows pointing at a deleted tag.
+  static const _tagJunctionTables = <(String, String)>[
+    ('sync_note_tags', 'note_id'),
+    ('sync_song_tags', 'song_id'),
+    ('sync_prayer_tags', 'prayer_id'),
+    ('sync_promise_tags', 'promise_id'),
+  ];
+
+  /// Changes whenever the user's data is wiped. A sync that began under another
+  /// value belongs to an account that signed out, and must not write anything.
+  int userSession = 0;
+
+  /// Whether what is here is all by someone other than [userId]. One row of
+  /// theirs is enough for no: the others' are then shared with them.
+  Future<bool> holdsOnlyOthersData(String userId) async {
+    // Signing out did not always remove these, so [userId] having some does not
+    // mean they were the last one here.
+    final leftovers = <TableInfo>[bibleReferenceHistory, habitLogs];
+    final wiped = <TableInfo>[
+      folders, syncNotes, prayers, promises, people, songs, syncTags,
+      syncPreachers, prayerLogs, bibleHighlights, bibleVerseNotes,
+    ];
+    final row = await customSelect(
+      'SELECT COALESCE(SUM(own AND u = ?1), 0) AS own, '
+      'COALESCE(SUM(u <> ?1), 0) AS others FROM ('
+      '${[
+        for (final t in [...wiped, ...leftovers])
+          'SELECT user_id AS u, ${wiped.contains(t) ? 1 : 0} AS own '
+              'FROM ${t.actualTableName}',
+      ].join(' UNION ALL ')}'
+      ") WHERE u NOT IN ('', 'default-user-id')",
+      variables: [Variable.withString(userId)],
+    ).getSingle();
+    return row.read<int>('others') > 0 && row.read<int>('own') == 0;
+  }
+
+  Future<void> clearAllUserData() => transaction(() async {
+    // In the transaction, so that a sync checking it in a transaction of its
+    // own is either wiped here or sees the change.
+    userSession++;
+
     // Delete all entity data
     await delete(folders).go();
     await delete(syncNotes).go();
@@ -1555,16 +2114,37 @@ class SyncDatabase extends _$SyncDatabase {
     await delete(syncPrayerTags).go();
     await delete(syncPrayerPeople).go();
     await delete(syncSongTags).go();
+    await delete(syncSongFolders).go();
     await delete(noteRevisions).go();
     await delete(promisePrayerLinks).go();
     await delete(bibleHighlights).go();
+    await delete(bibleVerseNotes).go();
+    await delete(highlightPalettes).go();
+    await delete(verseLists).go();
+    await delete(verseListItems).go();
+    await delete(readingPlans).go();
+    await delete(readingPlanProgress).go();
     // v21 tables
     await delete(entityAccess).go();
     await delete(documentOperations).go();
     await delete(shareCodes).go();
+    await delete(feedbackThreads).go();
+    await delete(feedbackMessages).go();
+    await delete(feedbackAttachments).go();
+    await delete(bibleReferenceHistory).go();
+    // Not habit_logs or bible_bookmarks: every read of them is by user, and
+    // some rows are nowhere else (bookmarks, check-ins from before habits were
+    // synced), so removing them would lose them for good.
 
     // Clear the oplog
     await delete(oplog).go();
+
+    // And the record of inbound operations sync gave up on. These are keyed by
+    // the server's opId, not by user, so leaving them behind would carry one
+    // account's give-up flags into the next login — an operation with a
+    // matching id would be skipped for a user it never belonged to — and the
+    // table would grow for the life of the install.
+    await delete(failedRemoteOps).go();
 
     // Reset sync state cursor so the next sync does a full pull
     await updateSyncState(
@@ -1573,13 +2153,14 @@ class SyncDatabase extends _$SyncDatabase {
         lastPushTimestamp: const Value(null),
         lastPullTimestamp: const Value(null),
         lastRemoteCursor: const Value(null),
+        backfillTypes: const Value(null),
         pendingOpsCount: const Value(0),
         consecutiveFailures: const Value(0),
         lastSyncAttempt: const Value(null),
         lastError: const Value(null),
       ),
     );
-  }
+  });
 
   // Simple UUID generator (consider using uuid package in production)
   String _generateUuid() {

@@ -5,6 +5,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/models/memory_verse.dart';
 import '../providers/memory_verse_providers.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../core/theme/theme_colors.dart';
 
 /// Home for scripture memorization: lists all cards, surfaces the due count,
 /// links into the review session, and opens an add-card sheet.
@@ -17,7 +20,7 @@ class MemorizationScreen extends ConsumerWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Memorization')),
+      appBar: AppBar(title: Text(l10n(context).memorization)),
       floatingActionButton: FloatingActionButton(
         heroTag: null,
         onPressed: () => _showAddSheet(context, ref),
@@ -25,7 +28,7 @@ class MemorizationScreen extends ConsumerWidget {
       ),
       body: versesAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (e, _) => Center(child: Text(UserFacingError.forLoad(e))),
         data: (verses) {
           final now = DateTime.now().millisecondsSinceEpoch;
           final dueCount = verses.where((v) => v.dueAt <= now).length;
@@ -40,19 +43,18 @@ class MemorizationScreen extends ConsumerWidget {
                 Container(
                   margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                   child: ElevatedButton.icon(
-                    onPressed: () =>
-                        context.push('/bible/memorization/review'),
+                    onPressed: () => context.push('/bible/memorization/review'),
                     icon: const Icon(Icons.psychology_outlined),
                     label: Text(
                       'Review $dueCount due',
                       style: theme.textTheme.titleMedium?.copyWith(
-                        color: Colors.white,
+                        color: theme.colorScheme.onPrimary,
                       ),
                     ),
                     style: ElevatedButton.styleFrom(
                       minimumSize: const Size.fromHeight(48),
                       backgroundColor: theme.colorScheme.primary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: theme.colorScheme.onPrimary,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
@@ -82,78 +84,24 @@ class MemorizationScreen extends ConsumerWidget {
   }
 
   Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
-    final reference = TextEditingController();
-    final text = TextEditingController();
-    final version = TextEditingController();
-    final navigator = Navigator.of(context);
-
     await showModalBottomSheet<void>(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (sheetCtx) => Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 16,
-          top: 8,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'New memory verse',
-              style: Theme.of(sheetCtx).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reference,
-              decoration: const InputDecoration(
-                labelText: 'Reference (e.g. John 3:16)',
-                border: OutlineInputBorder(),
-              ),
-              autofocus: true,
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: version,
-              decoration: const InputDecoration(
-                labelText: 'Translation (optional)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: text,
-              minLines: 3,
-              maxLines: 6,
-              decoration: const InputDecoration(
-                labelText: 'Verse text',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: () async {
-                if (reference.text.trim().isEmpty ||
-                    text.text.trim().isEmpty) {
-                  return;
-                }
-                final verse = MemoryVerse.create(
-                  id: const Uuid().v4(),
-                  reference: reference.text.trim(),
-                  text: text.text.trim(),
-                  version: version.text.trim(),
-                );
-                await ref.read(memoryVerseRepositoryProvider).upsert(verse);
-                ref.invalidate(dueMemoryVersesProvider);
-                navigator.pop();
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+      builder: (sheetCtx) => _AddVerseSheet(
+        onSave: (reference, text, version) async {
+          final verse = MemoryVerse.create(
+            id: const Uuid().v4(),
+            reference: reference,
+            text: text,
+            version: version,
+          );
+          await ref.read(memoryVerseRepositoryProvider).upsert(verse);
+          ref.invalidate(dueMemoryVersesProvider);
+        },
       ),
     );
   }
@@ -195,8 +143,9 @@ class _VerseCard extends StatelessWidget {
                         Text(
                           verse.version,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface
-                                .withValues(alpha: 0.5),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.5,
+                            ),
                           ),
                         ),
                     ],
@@ -211,15 +160,20 @@ class _VerseCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      Icon(Icons.schedule, size: 14,
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.5)),
+                      Icon(
+                        Icons.schedule,
+                        size: 14,
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.5,
+                        ),
+                      ),
                       const SizedBox(width: 4),
                       Text(
                         dueText,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface
-                              .withValues(alpha: 0.6),
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.6,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -234,7 +188,7 @@ class _VerseCard extends StatelessWidget {
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline),
-              tooltip: 'Delete',
+              tooltip: l10n(context).actionDelete,
               onPressed: onDelete,
             ),
           ],
@@ -266,24 +220,156 @@ class _Empty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.psychology_outlined,
-                size: 48, color: theme.disabledColor),
+            Icon(
+              Icons.psychology_outlined,
+              size: 48,
+              color: context.mutedText,
+            ),
             const SizedBox(height: 12),
-            Text('No memory verses yet',
-                style: theme.textTheme.titleMedium),
+            Text(
+              l10n(context).noMemoryVersesYet,
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 6),
             Text(
-              'Add a verse and review it across spaced intervals (1, 3, 7, 14, 30, 60, 120, 240 days).',
+              l10n(context).memorizationEmptyHint,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                color: context.mutedText,
               ),
             ),
             const SizedBox(height: 16),
             ElevatedButton.icon(
               icon: const Icon(Icons.add),
-              label: const Text('Add your first verse'),
+              label: Text(l10n(context).addYourFirstVerse),
               onPressed: onAdd,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The add-a-verse sheet.
+///
+/// A StatefulWidget so the three TextEditingControllers belong to a State and
+/// are disposed when the sheet leaves the tree.
+///
+/// Creating them in the caller and disposing them in a `finally` after
+/// `await showModalBottomSheet(...)` does not work, though it looks like it
+/// should: that future resolves on the *first frame of the pop animation*,
+/// while the TextFields are still mounted, so they then read a disposed
+/// controller and the framework throws "A TextEditingController was used
+/// after being disposed". Owning them here ties their lifetime to the widget
+/// that actually uses them.
+class _AddVerseSheet extends StatefulWidget {
+  final Future<void> Function(String reference, String text, String version)
+  onSave;
+
+  const _AddVerseSheet({required this.onSave});
+
+  @override
+  State<_AddVerseSheet> createState() => _AddVerseSheetState();
+}
+
+class _AddVerseSheetState extends State<_AddVerseSheet> {
+  final _reference = TextEditingController();
+  final _text = TextEditingController();
+  final _version = TextEditingController();
+
+  @override
+  void dispose() {
+    _reference.dispose();
+    _text.dispose();
+    _version.dispose();
+    super.dispose();
+  }
+
+  /// Guards against a second tap landing while the first save is in flight.
+  /// Without it a double-tap inserts the verse twice and pops twice, and the
+  /// second pop takes MemorizationScreen down with the sheet.
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_reference.text.trim().isEmpty || _text.text.trim().isEmpty) return;
+
+    setState(() => _saving = true);
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final failureMessage = l10n(context).couldNotSaveVerse;
+    try {
+      await widget.onSave(
+        _reference.text.trim(),
+        _text.text.trim(),
+        _version.text.trim(),
+      );
+    } catch (e) {
+      // onPressed drops this future, so rethrowing here reached nobody: the
+      // sheet simply stayed open with the fields still filled, identical to
+      // not having tapped Save. Tell the reader instead, and leave their text
+      // in place so the retry costs them nothing.
+      if (!mounted) return;
+      setState(() => _saving = false);
+      messenger.showSnackBar(SnackBar(content: Text(failureMessage)));
+      return;
+    }
+    if (!mounted) return;
+    navigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      // Keeps the sheet's last control clear of the gesture bar.
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+          top: 8,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              l10n(context).newMemoryVerse,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _reference,
+              decoration: InputDecoration(
+                labelText: l10n(context).referenceEGJohn316,
+                border: const OutlineInputBorder(),
+              ),
+              autofocus: true,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _version,
+              decoration: InputDecoration(
+                labelText: l10n(context).translationOptional,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _text,
+              minLines: 3,
+              maxLines: 6,
+              decoration: InputDecoration(
+                labelText: l10n(context).verseText,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _saving ? null : _save,
+              child: Text(l10n(context).actionSave),
             ),
           ],
         ),

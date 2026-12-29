@@ -2,7 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/sync/providers/sync_providers.dart';
+import '../../../../core/sync/repositories/tag_repository.dart'
+    show TagStillWrittenException;
 import '../../../../core/testing/test_clock.dart';
+import '../../../notes/domain/models/note.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../shared/widgets/error_state.dart';
 
 /// Filter type for the trash screen
 enum _TrashFilter { all, notes, prayers, promises, songs, people, folders, preachers, tags }
@@ -23,7 +29,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Trash'),
+        title: Text(l10n(context).trash),
         backgroundColor: theme.scaffoldBackgroundColor,
         elevation: 0,
         actions: [
@@ -33,9 +39,9 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
               if (value == 'empty') _confirmEmptyTrash();
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'empty',
-                child: Text('Empty Trash'),
+                child: Text(l10n(context).emptyTrash),
               ),
             ],
           ),
@@ -73,21 +79,26 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
   Widget _buildTrashList() {
     final items = <_TrashItem>[];
+    // Every source we watched. whenData only fires on success, so without
+    // this a failing provider is indistinguishable from an empty category —
+    // and the screen would tell the user their deleted items are gone.
+    final sources = <AsyncValue<Object?>>[];
 
     // Collect trashed items based on filter
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.notes) {
       final notes = ref.watch(trashedNotesStreamProvider);
+      sources.add(notes);
       notes.whenData((list) {
         for (final n in list) {
           items.add(_TrashItem(
             id: n.id,
-            title: n.title.isEmpty ? 'Untitled Note' : n.title,
+            title: n.title.isEmpty ? Note.untitledLabel : n.title,
             icon: Icons.note_outlined,
-            type: 'Note',
+            type: l10n(context).note,
             trashedAt: n.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(noteRepositoryProvider).restoreNote(n.id)),
             onDelete: () => _confirmPermanentDelete(
-              n.title.isEmpty ? 'Untitled Note' : n.title,
+              n.title.isEmpty ? Note.untitledLabel : n.title,
               () => ref.read(noteRepositoryProvider).deleteNote(n.id),
             ),
           ));
@@ -97,13 +108,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.folders) {
       final folders = ref.watch(trashedFoldersStreamProvider);
+      sources.add(folders);
       folders.whenData((list) {
         for (final f in list) {
           items.add(_TrashItem(
             id: f.id,
             title: f.name,
             icon: Icons.folder_outlined,
-            type: 'Folder',
+            type: l10n(context).folder,
             trashedAt: f.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(folderRepositoryProvider).restoreFromTrash(f.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -117,13 +129,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.prayers) {
       final prayers = ref.watch(trashedPrayersStreamProvider);
+      sources.add(prayers);
       prayers.whenData((list) {
         for (final p in list) {
           items.add(_TrashItem(
             id: p.id,
             title: p.title,
             icon: Icons.favorite_outline,
-            type: 'Prayer',
+            type: l10n(context).prayer,
             trashedAt: p.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(prayerRepositoryProvider).restorePrayer(p.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -137,6 +150,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.promises) {
       final promises = ref.watch(trashedPromisesStreamProvider);
+      sources.add(promises);
       promises.whenData((list) {
         for (final p in list) {
           final title = p.reference;
@@ -144,7 +158,7 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
             id: p.id,
             title: title,
             icon: Icons.menu_book_outlined,
-            type: 'Promise',
+            type: l10n(context).promise,
             trashedAt: p.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(promiseRepositoryProvider).restorePromise(p.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -158,13 +172,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.songs) {
       final songs = ref.watch(trashedSongsStreamProvider);
+      sources.add(songs);
       songs.whenData((list) {
         for (final s in list) {
           items.add(_TrashItem(
             id: s.id,
             title: s.title,
             icon: Icons.music_note_outlined,
-            type: 'Song',
+            type: l10n(context).song,
             trashedAt: s.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(songRepositoryProvider).restoreSong(s.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -178,13 +193,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.people) {
       final people = ref.watch(trashedPeopleStreamProvider);
+      sources.add(people);
       people.whenData((list) {
         for (final p in list) {
           items.add(_TrashItem(
             id: p.id,
             title: p.name,
             icon: Icons.person_outlined,
-            type: 'Person',
+            type: l10n(context).person,
             trashedAt: p.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(personRepositoryProvider).restorePerson(p.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -198,13 +214,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.preachers) {
       final preachers = ref.watch(trashedPreachersStreamProvider);
+      sources.add(preachers);
       preachers.whenData((list) {
         for (final p in list) {
           items.add(_TrashItem(
             id: p.id,
             title: p.name,
             icon: Icons.mic_outlined,
-            type: 'Preacher',
+            type: l10n(context).preacher,
             trashedAt: p.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(preacherRepositoryProvider).restorePreacher(p.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -218,13 +235,14 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
 
     if (_filter == _TrashFilter.all || _filter == _TrashFilter.tags) {
       final tags = ref.watch(trashedTagsStreamProvider);
+      sources.add(tags);
       tags.whenData((list) {
         for (final t in list) {
           items.add(_TrashItem(
             id: t.id,
             title: t.name,
             icon: Icons.label_outline,
-            type: 'Tag',
+            type: l10n(context).tag,
             trashedAt: t.trashedAt ?? 0,
             onRestore: () => _restore(() => ref.read(tagRepositoryProvider).restoreTag(t.id)),
             onDelete: () => _confirmPermanentDelete(
@@ -239,57 +257,114 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     // Sort by most recently trashed
     items.sort((a, b) => b.trashedAt.compareTo(a.trashedAt));
 
+    final failed = sources.where((s) => s.hasError).toList();
+    final stillLoading = sources.any((s) => s.isLoading);
+
     if (items.isEmpty) {
+      // Order matters: "Trash is empty" is a claim about the user's data, and
+      // it must not be made while anything is still loading or has failed.
+      // On a recovery surface, a wrong "empty" reads as "permanently gone".
+      if (failed.isNotEmpty) {
+        return ErrorState(
+          error: failed.first.error!,
+          what: l10n(context).yourDeletedItems,
+          onRetry: _reloadTrash,
+        );
+      }
+      if (stillLoading) {
+        return const Center(child: CircularProgressIndicator());
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.delete_outline, size: 48, color: Colors.grey.shade400),
+            Icon(Icons.delete_outline, size: 48, color: context.hintText),
             const SizedBox(height: 12),
             Text(
-              'Trash is empty',
-              style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
+              l10n(context).trashEmptyTitle,
+              style: TextStyle(fontSize: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ],
         ),
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      itemCount: items.length,
-      itemBuilder: (context, index) => _buildTrashTile(items[index]),
+    return Column(
+      children: [
+        // Some categories loaded and some did not. Showing the list alone
+        // would understate what is in the trash without saying so.
+        if (failed.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 18, color: context.warningText),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n(context).someDeletedItemsCouldntBeLoaded,
+                    style: TextStyle(fontSize: 13, color: context.warningText),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _reloadTrash,
+                  child: Text(l10n(context).retry),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: items.length,
+            itemBuilder: (context, index) => _buildTrashTile(items[index]),
+          ),
+        ),
+      ],
     );
+  }
+
+  /// Re-reads every trash source. Used by both the full error state and the
+  /// partial-failure banner.
+  void _reloadTrash() {
+    ref.invalidate(trashedNotesStreamProvider);
+    ref.invalidate(trashedFoldersStreamProvider);
+    ref.invalidate(trashedPrayersStreamProvider);
+    ref.invalidate(trashedPromisesStreamProvider);
+    ref.invalidate(trashedSongsStreamProvider);
+    ref.invalidate(trashedPeopleStreamProvider);
+    ref.invalidate(trashedPreachersStreamProvider);
+    ref.invalidate(trashedTagsStreamProvider);
   }
 
   Widget _buildTrashTile(_TrashItem item) {
     final daysLeft = 30 - ((TestClock.now() - item.trashedAt) / (24 * 60 * 60 * 1000)).floor();
-    final theme = Theme.of(context);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ListTile(
-        leading: Icon(item.icon, color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+        leading: Icon(item.icon, color: context.mutedText),
         title: Text(
           item.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          '${item.type} \u2022 ${daysLeft > 0 ? '$daysLeft days left' : 'Expiring soon'}',
-          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+          '${item.type} \u2022 ${daysLeft > 0 ? l10n(context).nDaysLeft(daysLeft) : l10n(context).expiringSoon}',
+          style: TextStyle(fontSize: 13, color: context.mutedText),
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
               icon: const Icon(Icons.restore, size: 20),
-              tooltip: 'Restore',
+              tooltip: l10n(context).restore,
               onPressed: item.onRestore,
             ),
             IconButton(
-              icon: Icon(Icons.delete_forever, size: 20, color: Colors.red.shade400),
-              tooltip: 'Delete permanently',
+              icon: Icon(Icons.delete_forever, size: 20, color: context.dangerText),
+              tooltip: l10n(context).deletePermanently,
               onPressed: item.onDelete,
             ),
           ],
@@ -302,8 +377,8 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     await action();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Restored'),
+        SnackBar(
+          content: Text(l10n(context).restored),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -314,24 +389,35 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Permanently'),
+        title: Text(l10n(context).deletePermanently),
         content: Text('"$title" will be permanently deleted. This cannot be undone.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n(context).actionCancel)),
           TextButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              await action();
+              try {
+                await action();
+              } on TagStillWrittenException catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(l10n(context)
+                        .tagStillWrittenInNotes(e.name, e.noteCount)),
+                    behavior: SnackBarBehavior.floating,
+                  ));
+                }
+                return;
+              }
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Permanently deleted'),
+                  SnackBar(
+                    content: Text(l10n(context).permanentlyDeleted),
                     behavior: SnackBarBehavior.floating,
                   ),
                 );
               }
             },
-            child: Text('Delete', style: TextStyle(color: Colors.red.shade400)),
+            child: Text(l10n(context).actionDelete, style: TextStyle(color: context.dangerText)),
           ),
         ],
       ),
@@ -342,10 +428,10 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Empty Trash'),
-        content: const Text('All items in trash will be permanently deleted. This cannot be undone.'),
+        title: Text(l10n(context).emptyTrash),
+        content: Text(l10n(context).allItemsInTrashWillBePermanentlyDeletedThisC),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n(context).actionCancel)),
           TextButton(
             onPressed: () async {
               Navigator.pop(ctx);
@@ -395,20 +481,23 @@ class _TrashScreenState extends ConsumerState<TrashScreen> {
               }
 
               final trashedTags = await tagRepo.getTrashedTags(userId);
-              for (final t in trashedTags) {
-                await tagRepo.deleteTag(t.id);
-              }
+              final keptTags = (await tagRepo
+                      .deleteTags([for (final t in trashedTags) t.id]))
+                  .kept
+                  .length;
 
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Trash emptied'),
+                  SnackBar(
+                    content: Text(keptTags > 0
+                        ? l10n(context).tagsKeptStillWritten(keptTags)
+                        : l10n(context).trashEmptied),
                     behavior: SnackBarBehavior.floating,
                   ),
                 );
               }
             },
-            child: Text('Empty Trash', style: TextStyle(color: Colors.red.shade400)),
+            child: Text(l10n(context).emptyTrash, style: TextStyle(color: context.dangerText)),
           ),
         ],
       ),

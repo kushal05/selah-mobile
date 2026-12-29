@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:home_widget/home_widget.dart';
 
+import '../../../../core/database/sync_database.dart' show VerseListItem;
 import '../../../../core/sync/models/note_block_model.dart';
 import '../../../../core/sync/models/note_model.dart';
 import '../../../../core/sync/models/prayer_model.dart';
@@ -13,17 +14,63 @@ import '../../../../core/sync/utils/sync_logger.dart';
 import '../../../bible/domain/models/bible_reference.dart';
 import '../../../prayers/domain/services/pray_today_service.dart';
 
+/// The verses the lock screen rotates through, and how.
+class LockVerses {
+  final String listName;
+  final int intervalHours;
+  final bool notification;
+  final List<VerseListItem> verses;
+
+  /// The Bible version a tap opens: the reader's own.
+  final String version;
+
+  const LockVerses({
+    required this.listName,
+    required this.intervalHours,
+    required this.notification,
+    required this.verses,
+    this.version = '',
+  });
+
+  /// Nothing to show; also takes the notification down.
+  static const none = LockVerses(
+      listName: '', intervalHours: 24, notification: false, verses: []);
+
+  /// Read by `LockVerses.kt`.
+  String encode() => jsonEncode({
+        'list': listName,
+        'intervalHours': intervalHours,
+        'notification': notification,
+        'version': version,
+        'verses': [
+          for (final v in verses.take(200))
+            {
+              'id': v.id,
+              'text': v.content,
+              'reference': v.translation.isEmpty
+                  ? v.reference
+                  : '${v.reference} (${v.translation})',
+              'book': v.bookId,
+              'chapter': v.chapter,
+              'verse': v.verseStart,
+            },
+        ],
+      });
+}
+
 /// Computes the data that the native home-screen widgets render and pushes it
 /// to the shared storage the `home_widget` plugin manages (Android: a private
 /// SharedPreferences file per `applicationId`; iOS: the App Group's
 /// `UserDefaults`).
 ///
-/// Writes three keys:
+/// Writes four keys:
 ///  - [keyTodayPrayers]: today's due prayers `[{id,title}]` → PrayTodayWidget.
 ///  - [keyNotesIndex]:  recent notes `[{id,title,preview}]` → NotePin config
 ///    picker + the pinned-note widget's freshness lookup.
 ///  - [keyPrayersIndex]: recent prayers `[{id,title,content}]` → PrayerPin
 ///    config picker + the pinned-prayer widget's freshness lookup.
+///  - [keyLockVerses]: the verse list to rotate through, see [LockVerses] →
+///    VerseListWidget and the lock screen notification.
 ///
 /// Best-effort: every failure is swallowed and logged. Widget refresh must
 /// never block auth, sync, or the UI.
@@ -33,19 +80,23 @@ class WidgetDataPublisher {
     required NoteBlockRepository noteBlockRepo,
     required PrayerRepository prayerRepo,
     required PrayTodayService prayTodayService,
+    Future<LockVerses> Function()? lockVerses,
   })  : _noteRepo = noteRepo,
         _noteBlockRepo = noteBlockRepo,
         _prayerRepo = prayerRepo,
-        _prayTodayService = prayTodayService;
+        _prayTodayService = prayTodayService,
+        _lockVerses = lockVerses;
 
   final NoteRepository _noteRepo;
   final NoteBlockRepository _noteBlockRepo;
   final PrayerRepository _prayerRepo;
   final PrayTodayService _prayTodayService;
+  final Future<LockVerses> Function()? _lockVerses;
 
   static const keyTodayPrayers = 'today_prayers';
   static const keyNotesIndex = 'notes_index';
   static const keyPrayersIndex = 'prayers_index';
+  static const keyLockVerses = 'lock_verses';
   static const keyUpdatedAt = 'widget_updated_at';
 
   /// True while logged out — tells the pinned widgets to blank their snapshot
@@ -64,6 +115,7 @@ class WidgetDataPublisher {
     'com.example.notify.widgets.NotePinWidgetProvider',
     'com.example.notify.widgets.PrayerPinWidgetProvider',
     'com.example.notify.widgets.PrayTodayWidgetProvider',
+    'com.example.notify.widgets.VerseListWidgetProvider',
   ];
 
   /// iOS WidgetKit kinds, index-aligned with [_androidDisplayProviders].
@@ -71,11 +123,16 @@ class WidgetDataPublisher {
     'NotePinWidget',
     'PrayerPinWidget',
     'PrayTodayWidget',
+    'VerseListWidget',
   ];
+
+  /// Counts publishes. Static: the publisher is rebuilt with its repositories.
+  static int _turn = 0;
 
   /// Recompute every payload and push it to the widgets. On logout, clears the
   /// widgets so they don't keep showing the previous user's data.
   Future<void> publishAll({required String userId}) async {
+    final turn = ++_turn;
     if (userId.isEmpty || userId == 'default-user-id') {
       await _clear();
       return;
@@ -103,8 +160,15 @@ class WidgetDataPublisher {
           },
       ]);
 
+      final lockVerses = await _lockVerses?.call() ?? LockVerses.none;
+
+      // Overtaken while reading, perhaps by signing out: writing now would put
+      // that user's verses back on the lock screen.
+      if (turn != _turn) return;
+
       await Future.wait([
         HomeWidget.saveWidgetData<String>(keyTodayPrayers, todayJson),
+        HomeWidget.saveWidgetData<String>(keyLockVerses, lockVerses.encode()),
         HomeWidget.saveWidgetData<String>(keyNotesIndex, notesJson),
         HomeWidget.saveWidgetData<String>(keyPrayersIndex, prayersJson),
         HomeWidget.saveWidgetData<int>(
@@ -131,6 +195,8 @@ class WidgetDataPublisher {
     try {
       await Future.wait([
         HomeWidget.saveWidgetData<String>(keyTodayPrayers, '[]'),
+        HomeWidget.saveWidgetData<String>(
+            keyLockVerses, LockVerses.none.encode()),
         HomeWidget.saveWidgetData<String>(keyNotesIndex, '[]'),
         HomeWidget.saveWidgetData<String>(keyPrayersIndex, '[]'),
         HomeWidget.saveWidgetData<bool>(keySignedOut, true),

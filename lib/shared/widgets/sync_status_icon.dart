@@ -5,6 +5,8 @@ import '../../core/navigation/routes.dart';
 import '../../core/sync/engine/sync_state_machine.dart';
 import '../../core/sync/providers/sync_providers.dart';
 import 'skeletons/skeletons.dart';
+import '../../core/theme/theme_colors.dart';
+import '../../l10n/l10n.dart';
 
 /// Small sync status icon that shows current sync state
 class SyncStatusIcon extends ConsumerWidget {
@@ -21,24 +23,27 @@ class SyncStatusIcon extends ConsumerWidget {
       data: (state) => _buildIconFromState(context, state),
       loading: () => const BaseSkeleton(width: 20, height: 20, borderRadius: 10),
       error: (_, _) => IconButton(
-        icon: Icon(Icons.cloud_off, color: Colors.red.shade400, size: 20),
+        icon: Icon(Icons.cloud_off, color: context.dangerText, size: 20),
         onPressed: () => context.push(Routes.syncStatus),
-        tooltip: 'Sync error',
+        tooltip: l10n(context).syncError,
       ),
     );
   }
 
   Widget _buildIconFromState(BuildContext context, SyncEngineState state) {
     final (icon, color) = switch (state) {
-      SyncEngineState.idle => (Icons.cloud_done_outlined, Colors.green),
+      SyncEngineState.idle =>
+        (Icons.cloud_done_outlined, context.successText),
       SyncEngineState.pushing ||
       SyncEngineState.pulling ||
-      SyncEngineState.applying => (Icons.sync, Colors.blue),
-      SyncEngineState.error => (Icons.cloud_off, Colors.red),
-      SyncEngineState.offline => (Icons.cloud_off_outlined, Colors.grey),
-      SyncEngineState.paused => (Icons.pause_circle_outline, Colors.orange),
+      SyncEngineState.applying => (Icons.sync, context.infoText),
+      SyncEngineState.error => (Icons.cloud_off, context.dangerText),
+      SyncEngineState.offline =>
+        (Icons.cloud_off_outlined, context.mutedText),
+      SyncEngineState.paused =>
+        (Icons.pause_circle_outline, context.warningText),
       SyncEngineState.degraded =>
-        (Icons.warning_amber, Colors.deepOrange),
+        (Icons.warning_amber, context.warningText),
     };
 
     final isSyncing = state == SyncEngineState.pushing ||
@@ -54,7 +59,7 @@ class SyncStatusIcon extends ConsumerWidget {
     return IconButton(
       icon: iconWidget,
       onPressed: () => context.push(Routes.syncStatus),
-      tooltip: 'Sync status',
+      tooltip: l10n(context).syncStatus,
     );
   }
 }

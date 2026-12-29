@@ -5,6 +5,8 @@ import '../../../../core/theme/app_theme.dart';
 import '../../data/bible_version_api_service.dart';
 import '../../domain/models/bible_version_info.dart';
 import '../providers/bible_providers.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
 
 /// First-launch Bible setup screen.
 ///
@@ -101,6 +103,9 @@ class _BibleVersionOnboardingScreenState
     await repo.upsertFromServer(_available);
     await repo.setDefault(_defaultSelection);
 
+    // Downloads run in a loop after awaits; the screen can be left at any
+    // point, and setState on a disposed State throws.
+    if (!mounted) return;
     for (final code in ordered) {
       final info = _available.firstWhere((v) => v.code == code);
       setState(() => _progress[code] = 0.0);
@@ -126,7 +131,7 @@ class _BibleVersionOnboardingScreenState
         if (mounted) {
           setState(() => _progress.remove(code));
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Download failed for ${info.name}.'),
+            content: Text(l10n(context).downloadFailedForVersion(info.name)),
             behavior: SnackBarBehavior.floating,
           ));
         }
@@ -141,29 +146,47 @@ class _BibleVersionOnboardingScreenState
     final theme = Theme.of(context);
 
     return Scaffold(
-      backgroundColor: AppTheme.scaffoldGray,
+      backgroundColor: context.pageGround,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(AppTheme.spacing24),
+          // The heading, the paragraph explaining it and the version list
+          // all scroll together; only the footer is pinned. They used to be
+          // fixed above an Expanded list, which is fine until the type size
+          // grows — at 200% on a small phone the header alone was taller than
+          // the screen and the column overflowed by 1,084 pixels, taking the
+          // download button with it.
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            // Both children span the width: the scroll view because its
+            // content does, the footer because its button is full-width.
+            // Saying so beats relying on each child to ask for it.
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: AppTheme.spacing16),
-              Icon(Icons.menu_book_rounded,
-                  size: 48, color: theme.colorScheme.primary),
-              const SizedBox(height: AppTheme.spacing16),
-              Text('Choose Bible Versions',
-                  style: AppTheme.headingLarge
-                      .copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: AppTheme.spacing8),
-              Text(
-                'Select the translations you want to download. '
-                'NKJV is set as your default — you can change this any time in settings.',
-                style: AppTheme.bodyBase
-                    .copyWith(color: AppTheme.unselectedColor),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: AppTheme.spacing16),
+                      Icon(Icons.menu_book_rounded,
+                          size: 48, color: theme.colorScheme.primary),
+                      const SizedBox(height: AppTheme.spacing16),
+                      Text(l10n(context).chooseBibleVersions,
+                          style: AppTheme.headingLarge
+                              .copyWith(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: AppTheme.spacing8),
+                      Text(
+                        l10n(context)
+                            .selectTheTranslationsYouWantToDownloadNkjvIs,
+                        style: AppTheme.bodyBase
+                            .copyWith(color: context.mutedText),
+                      ),
+                      const SizedBox(height: AppTheme.spacing24),
+                      _buildBody(theme),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: AppTheme.spacing24),
-              Expanded(child: _buildBody(theme)),
               const SizedBox(height: AppTheme.spacing16),
               _buildFooter(theme),
             ],
@@ -182,9 +205,9 @@ class _BibleVersionOnboardingScreenState
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Could not load versions.',
+            Text(l10n(context).couldNotLoadVersions,
                 style: AppTheme.bodyBase
-                    .copyWith(color: AppTheme.unselectedColor)),
+                    .copyWith(color: context.mutedText)),
             const SizedBox(height: AppTheme.spacing12),
             FilledButton.tonal(
               onPressed: () {
@@ -194,7 +217,7 @@ class _BibleVersionOnboardingScreenState
                 });
                 _fetchVersions();
               },
-              child: const Text('Retry'),
+              child: Text(l10n(context).retry),
             ),
           ],
         ),
@@ -202,9 +225,13 @@ class _BibleVersionOnboardingScreenState
     }
 
     return ListView.separated(
+      // Inside the page's scroll view now, so it takes its height from its
+      // content and leaves scrolling to the parent.
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       itemCount: _available.length,
       separatorBuilder: (_, _) => Divider(
-          height: 1, thickness: 0.5, color: AppTheme.dividerColor),
+          height: 1, thickness: 0.5, color: context.hairline),
       itemBuilder: (_, i) {
         final v = _available[i];
         final isSelected = _selected.contains(v.code);
@@ -261,7 +288,7 @@ class _BibleVersionOnboardingScreenState
                                 color: theme.colorScheme.primaryContainer,
                                 borderRadius: BorderRadius.circular(6),
                               ),
-                              child: Text('Default',
+                              child: Text(l10n(context).defaultLabel,
                                   style: AppTheme.caption.copyWith(
                                     color: theme.colorScheme
                                         .onPrimaryContainer,
@@ -282,12 +309,12 @@ class _BibleVersionOnboardingScreenState
                               ? '${(progress * 100).toStringAsFixed(0)}%'
                               : 'Downloading…',
                           style: AppTheme.caption.copyWith(
-                              color: AppTheme.unselectedColor),
+                              color: context.mutedText),
                         ),
                       ] else
                         Text('~${v.approximateSizeMb} MB',
                             style: AppTheme.caption.copyWith(
-                                color: AppTheme.unselectedColor)),
+                                color: context.mutedText)),
                     ],
                   ),
                 ),
@@ -301,10 +328,10 @@ class _BibleVersionOnboardingScreenState
 
   Widget _buildFooter(ThemeData theme) {
     if (_downloading) {
-      return const SizedBox(
+      return SizedBox(
         height: 48,
         child: Center(
-          child: Text('Downloading selected versions…'),
+          child: Text(l10n(context).downloadingSelectedVersions),
         ),
       );
     }

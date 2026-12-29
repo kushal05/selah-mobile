@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../../core/theme/app_theme.dart';
+import '../../../../../core/theme/theme_colors.dart';
 import '../../../../bible/domain/models/bible_version_info.dart';
 import '../../../../bible/presentation/providers/bible_providers.dart';
+import '../../../../bible/presentation/widgets/bible_download_prompt.dart';
 import '../../../../bible/domain/models/bible_books.dart';
+import '../../../../../l10n/l10n.dart';
 
 /// Tabbed Bible reference picker displayed as a dialog popup.
 ///
@@ -168,6 +171,17 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
   String? _selectedVersion;
   late Set<BibleBook> _selectedBooks;
 
+  /// Owned rather than left implicit so the Scrollbar below attaches to this
+  /// list and nothing else: the picker has three tabs with their own grids,
+  /// and an ambiguous controller throws at paint time rather than at compile.
+  final _bookScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _bookScrollController.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -292,7 +306,7 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
     showDialog(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('Select Version'),
+        title: Text(l10n(context).selectVersion),
         children: translations.map((code) {
           final displayName = bibleVersionDisplayName(code);
           final isSelected = code == effective;
@@ -316,6 +330,19 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    // With no Bible installed there is nothing behind any of the three tabs.
+    // The picker used to open on the book grid anyway and let you choose a
+    // book, a chapter and a verse before the last step came up empty with
+    // nothing to insert. Offer the download in the first step instead — the
+    // providers are driven by the Bible database's open state, so finishing
+    // one swaps this for the book grid with the dialog still open.
+    //
+    // Book-only mode is exempt: it lists BibleBooks.books, a static registry
+    // that needs no database, and its one caller is the Bible search filter —
+    // a screen that already says the Bible is missing. Gating it there would
+    // say so twice.
+    final needsDownload =
+        !widget.bookOnly && ref.watch(installedBibleVersionsProvider).isEmpty;
 
     return ClipRect(
       child: Column(
@@ -326,7 +353,12 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
           child: Row(
             children: [
               IconButton(
-                icon: const Icon(Icons.close, size: AppTheme.iconBase),
+                tooltip: l10n(context).close,
+                // Explicit, not inherited: with no colour here the icon
+                // took the ambient IconTheme and came out near-black on the
+                // dark panel — the close control was invisible.
+                icon: Icon(Icons.close,
+                    size: AppTheme.iconBase, color: context.primaryText),
                 onPressed: () => Navigator.of(context).pop(),
               ),
               Expanded(
@@ -344,8 +376,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
             ],
           ),
         ),
-        // Tab selector (hidden in book-only mode)
-        if (!widget.bookOnly)
+        // Tab selector (hidden in book-only mode, and while there is
+        // nothing to navigate)
+        if (!widget.bookOnly && !needsDownload)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacing20, vertical: AppTheme.spacing8),
             child: Row(
@@ -364,7 +397,12 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
         // Content
         Expanded(
           child: ClipRect(
-            child: widget.bookOnly ? _buildBookGrid(cs) : _buildContent(cs),
+            child: needsDownload
+                ? BibleDownloadPrompt(
+                    message: l10n(context).bibleDownloadNeededForVerse)
+                : widget.bookOnly
+                    ? _buildBookGrid(cs)
+                    : _buildContent(cs),
           ),
         ),
         // OK button for multi-select book-only mode
@@ -400,14 +438,21 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
         (tab == _PickerTab.chapter && _selectedBook != null) ||
         (tab == _PickerTab.verse && _selectedChapter != null);
 
+    // Fading onSurface is not the same as a muted colour. At 0.6 the BOOK /
+    // CHAPTER / VERSE labels measured 5.90:1 on the dark panel and at 0.3 the
+    // disabled ones 2.45:1; mutedText is the per-theme token tuned for this
+    // and reaches 7.08:1. decorativeInk carries the disabled state, which is
+    // a glyph-level 3:1 job rather than a text one.
     final color = isActive
         ? cs.primary
         : isEnabled
-            ? cs.onSurface.withValues(alpha: 0.6)
-            : cs.onSurface.withValues(alpha: 0.3);
+            ? context.mutedText
+            : context.decorativeInk;
 
     return Expanded(
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
         onTap: isEnabled ? () => _switchTab(tab) : null,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: AppTheme.spacing8),
@@ -423,17 +468,25 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
             children: [
               Icon(icon, size: AppTheme.iconSM, color: color),
               const SizedBox(width: AppTheme.spacing4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                  color: color,
+              // Flexible: three tabs share the width evenly, and the longest
+              // label plus its icon ran 2.1px past its third. The label
+              // yields rather than the row overflowing.
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                    color: color,
+                  ),
                 ),
               ),
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -471,28 +524,45 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
     '3 John': '3Jo', 'Jude': 'Jud', 'Revelation': 'Rev',
   };
 
+  /// The book chips' palette, taken from the app's own accents.
+  ///
+  /// It used to be eight raw hex values, which have no tuned foreground in
+  /// either theme — so the label was the swatch itself faded to 70% on a tint
+  /// of the same hue. Same hue, similar lightness: the book names measured
+  /// 2.15:1 to 4.19:1 on the dark panel, which is what made them look washed
+  /// out. These six each have an accentOnDark/onLight pair, so the label can
+  /// carry the chip's colour and still be read.
   static const _chipColors = [
-    Color(0xFF6366F1), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFFEF4444),
-    Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFFF97316), Color(0xFF84CC16),
+    AppTheme.brandBlue, AppTheme.emerald, AppTheme.orange,
+    AppTheme.rosePink, AppTheme.brandPurple, AppTheme.teal,
   ];
 
   Widget _buildBookGrid(ColorScheme cs) {
     final otBooks = BibleBooks.books.sublist(0, 39);
     final ntBooks = BibleBooks.books.sublist(39);
 
-    return SingleChildScrollView(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        AppTheme.spacing16, AppTheme.spacing8,
-        AppTheme.spacing16, AppTheme.spacing8,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildTestamentChips('Old Testament', otBooks, 0, cs),
-          const SizedBox(height: AppTheme.spacing12),
-          _buildTestamentChips('New Testament', ntBooks, 39, cs),
-        ],
+    // Scrolls, and says so. It was built with NeverScrollableScrollPhysics
+    // inside an Expanded + ClipRect, so the sixty-six books were laid out in
+    // full and then clipped to the dialog's height — which cuts off the end of
+    // the New Testament. Jude and Revelation were in the tree and off the
+    // glass. The scrollbar is the other half of the report: with the list
+    // ending flush at the clip there was nothing to suggest it continued.
+    return Scrollbar(
+      controller: _bookScrollController,
+      child: SingleChildScrollView(
+        controller: _bookScrollController,
+        padding: const EdgeInsets.fromLTRB(
+          AppTheme.spacing16, AppTheme.spacing8,
+          AppTheme.spacing16, AppTheme.spacing8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildTestamentChips('Old Testament', otBooks, 0, cs),
+            const SizedBox(height: AppTheme.spacing12),
+            _buildTestamentChips('New Testament', ntBooks, 39, cs),
+          ],
+        ),
       ),
     );
   }
@@ -503,15 +573,16 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
     int indexOffset,
     ColorScheme cs,
   ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 13,
             fontWeight: FontWeight.w600,
-            color: cs.onSurface.withValues(alpha: 0.5),
+            color: context.mutedText,
             letterSpacing: 0.5,
           ),
         ),
@@ -534,14 +605,19 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
               onSelected: (_) => _selectBook(book),
               showCheckmark: false,
               labelStyle: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected ? color.withValues(alpha: 0.9) : color.withValues(alpha: 0.7),
+                // Full strength. Selection is carried by weight, the border
+                // and a stronger ground — dimming the label to say "not
+                // selected" costs legibility on every chip but one.
+                color: AppTheme.accentOnTintFor(
+                    color, Theme.of(context).brightness),
               ),
-              backgroundColor: color.withValues(alpha: 0.08),
-              selectedColor: color.withValues(alpha: 0.38),
+              backgroundColor: color.withValues(alpha: isDark ? 0.12 : 0.10),
+              selectedColor: color.withValues(alpha: isDark ? 0.34 : 0.28),
               side: BorderSide(
-                color: isSelected ? color.withValues(alpha: 0.7) : color.withValues(alpha: 0.25),
+                color: color.withValues(
+                    alpha: isSelected ? 0.8 : (isDark ? 0.45 : 0.30)),
                 width: isSelected ? 1.8 : 1.0,
               ),
               visualDensity: VisualDensity.compact,
@@ -567,9 +643,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
           child: Text(
             _selectedBook?.name ?? '',
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: cs.onSurface.withValues(alpha: 0.6),
+              color: context.mutedText,
             ),
           ),
         ),
@@ -587,7 +663,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
               final chapter = index + 1;
               final isSelected = _selectedChapter == chapter;
 
-              return GestureDetector(
+              return Semantics(
+                button: true,
+                child: GestureDetector(
                 onTap: () => _selectChapter(chapter),
                 child: Container(
                   decoration: BoxDecoration(
@@ -599,13 +677,14 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                     child: Text(
                       '$chapter',
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 16,
                         fontWeight: FontWeight.w500,
                         color: isSelected ? cs.onPrimary : cs.onSurface,
                       ),
                     ),
                   ),
                 ),
+              ),
               );
             },
           ),
@@ -632,9 +711,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
               Text(
                 '${_selectedBook?.name} $_selectedChapter',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500,
-                  color: cs.onSurface.withValues(alpha: 0.6),
+                  color: context.mutedText,
                 ),
               ),
               if (hasSelection)
@@ -643,22 +722,25 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                       ? ':$_selectedVerseStart-$_selectedVerseEnd'
                       : ':$_selectedVerseStart',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: cs.primary,
                   ),
                 ),
               const Spacer(),
               if (hasSelection)
-                GestureDetector(
+                Semantics(
+                  button: true,
+                  child: GestureDetector(
                   onTap: () => setState(() {
                     _selectedVerseStart = null;
                     _selectedVerseEnd = null;
                   }),
                   child: Text(
-                    'Clear',
-                    style: TextStyle(fontSize: 12, color: cs.primary),
+                    l10n(context).clear,
+                    style: TextStyle(fontSize: 13, color: cs.primary),
                   ),
+                ),
                 ),
             ],
           ),
@@ -666,10 +748,10 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
         Padding(
           padding: AppTheme.paddingH16,
           child: Text(
-            'Tap once for single verse, tap another for range',
+            l10n(context).tapOnceForSingleVerseTapAnotherForRange,
             style: TextStyle(
-              fontSize: 11,
-              color: cs.onSurface.withValues(alpha: 0.4),
+              fontSize: 12,
+              color: context.mutedText,
             ),
           ),
         ),
@@ -707,7 +789,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                 textColor = cs.onSurface;
               }
 
-              return GestureDetector(
+              return Semantics(
+                button: true,
+                child: GestureDetector(
                 onTap: () => _selectVerse(verse),
                 child: Container(
                   decoration: BoxDecoration(
@@ -718,13 +802,14 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                     child: Text(
                       '$verse',
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: textColor,
                       ),
                     ),
                   ),
                 ),
+              ),
               );
             },
           ),
@@ -736,7 +821,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
         if (hasSelection) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(AppTheme.spacing16, 0, AppTheme.spacing16, AppTheme.spacing8),
-            child: GestureDetector(
+            child: Semantics(
+              button: true,
+              child: GestureDetector(
               onTap: _showVersionPicker,
               child: Consumer(
                 builder: (context, ref, _) {
@@ -759,13 +846,13 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                         Icon(Icons.translate,
                             size: AppTheme.iconMD,
                             color:
-                                cs.onSurface.withValues(alpha: 0.6)),
+                                context.mutedText),
                         const SizedBox(width: AppTheme.spacing8),
                         Expanded(
                           child: Text(
                             displayName,
                             style: TextStyle(
-                              fontSize: 13,
+                              fontSize: 14,
                               color: cs.onSurface,
                             ),
                           ),
@@ -773,22 +860,23 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
                         Text(
                           version.toUpperCase(),
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color:
-                                cs.onSurface.withValues(alpha: 0.5),
+                                context.mutedText,
                           ),
                         ),
                         const SizedBox(width: AppTheme.spacing4),
                         Icon(Icons.chevron_right,
                             size: AppTheme.iconMD,
                             color:
-                                cs.onSurface.withValues(alpha: 0.4)),
+                                context.mutedText),
                       ],
                     ),
                   );
                 },
               ),
+            ),
             ),
           ),
           Padding(
@@ -797,7 +885,7 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
               width: double.infinity,
               child: FilledButton(
                 onPressed: _confirm,
-                child: const Text('OK'),
+                child: Text(l10n(context).ok),
               ),
             ),
           ),
@@ -876,9 +964,9 @@ class _PickerContentState extends ConsumerState<_PickerContent> {
               child: Text(
                 previewText,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   fontStyle: FontStyle.italic,
-                  color: cs.onSurface.withValues(alpha: 0.7),
+                  color: context.mutedText,
                   height: 1.4,
                 ),
                 maxLines: 4,

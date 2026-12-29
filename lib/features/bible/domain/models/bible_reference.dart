@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 
@@ -141,6 +143,15 @@ class BibleReference extends Equatable {
   final BibleVerseDisplay display;
   final bool pending;
 
+  /// Tags the user put on this reference, as tag ids.
+  ///
+  /// Stored here rather than in a table of their own so they ride note-block
+  /// sync, which works today — a new synced entity would need a server handler
+  /// that does not exist yet, and would be local-only. The trade is that a
+  /// build of the app older than this field will drop it when it re-saves the
+  /// same note.
+  final List<String> tagIds;
+
   const BibleReference({
     required this.reference,
     required this.text,
@@ -148,6 +159,7 @@ class BibleReference extends Equatable {
     this.insertedAt = 0,
     this.display = const BibleVerseDisplay(),
     this.pending = false,
+    this.tagIds = const [],
   });
 
   /// Create a fallback/error reference
@@ -162,6 +174,62 @@ class BibleReference extends Equatable {
       text: [],
       pending: true,
     );
+  }
+
+  /// Splits a card's stored content into the reference JSON and any text that
+  /// follows it, or null when the content does not begin with a JSON object.
+  ///
+  /// An earlier backspace bug appended the text of the line below a card to the
+  /// card's content, which left the reference intact but unparseable.
+  static ({String json, String trailing})? splitContent(String content) {
+    final start = content.indexOf('{');
+    if (start < 0 || content.substring(0, start).trim().isNotEmpty) return null;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < content.length; i++) {
+      final c = content[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c == r'\') {
+          escaped = true;
+        } else if (c == '"') {
+          inString = false;
+        }
+      } else if (c == '"') {
+        inString = true;
+      } else if (c == '{') {
+        depth++;
+      } else if (c == '}') {
+        depth--;
+        if (depth == 0) {
+          return (
+            json: content.substring(start, i + 1),
+            trailing: content.substring(i + 1),
+          );
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Parses a card's stored content, recovering the reference when stray text
+  /// was appended after it. Null when nothing can be recovered.
+  static BibleReference? tryParseContent(String content) {
+    try {
+      return BibleReference.fromJson(
+          jsonDecode(content) as Map<String, dynamic>);
+    } catch (_) {
+      final parts = splitContent(content);
+      if (parts == null) return null;
+      try {
+        return BibleReference.fromJson(
+            jsonDecode(parts.json) as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
   }
 
   /// Display reference string (e.g., "John 3:16-18 (KJV)")
@@ -192,6 +260,10 @@ class BibleReference extends Equatable {
       'insertedAt': insertedAt,
       'display': display.toJson(),
       'pending': pending,
+      // Omitted when empty, so blocks written before verse tags existed keep
+      // byte-identical JSON and the editor's unchanged-check still suppresses
+      // a redundant write on every save.
+      if (tagIds.isNotEmpty) 'tagIds': tagIds,
     };
   }
 
@@ -217,6 +289,10 @@ class BibleReference extends Equatable {
                 json['display'] as Map<String, dynamic>)
             : const BibleVerseDisplay(),
         pending: json['pending'] as bool? ?? false,
+        tagIds: (json['tagIds'] as List<dynamic>?)
+                ?.whereType<String>()
+                .toList(growable: false) ??
+            const [],
       );
     }
 
@@ -268,6 +344,7 @@ class BibleReference extends Equatable {
     int? insertedAt,
     BibleVerseDisplay? display,
     bool? pending,
+    List<String>? tagIds,
   }) {
     return BibleReference(
       reference: reference ?? this.reference,
@@ -276,12 +353,13 @@ class BibleReference extends Equatable {
       insertedAt: insertedAt ?? this.insertedAt,
       display: display ?? this.display,
       pending: pending ?? this.pending,
+      tagIds: tagIds ?? this.tagIds,
     );
   }
 
   @override
   List<Object?> get props =>
-      [reference, text, source, insertedAt, display, pending];
+      [reference, text, source, insertedAt, display, pending, tagIds];
 
   @override
   String toString() => 'BibleReference($displayReference)';

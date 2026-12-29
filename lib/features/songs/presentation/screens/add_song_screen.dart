@@ -7,7 +7,11 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/services/chord_transposition.dart';
 import '../../../../core/sync/models/song_model.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
+import '../../../../core/sync/repositories/song_folder_repository.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
 
 /// Screen for adding or editing a song
 /// Provides form fields for title, lyrics, structured chord lines, scale, language, and tags
@@ -35,7 +39,14 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
   late TabController _tabController;
   String _language = 'English';
   String _scale = '';
+  /// The song's primary songbook (`songs.folder_id`) as loaded.
   String? _folderId;
+
+  /// Every songbook the song is in, primary first. Can include songbooks in
+  /// Trash: they are not offered in the picker but are kept on save, so
+  /// restoring the songbook brings the song back with it. Permanently deleted
+  /// songbooks are left out when loading.
+  final List<String> _folderIds = [];
   final List<String> _tagIds = []; // global tag IDs
   final Map<String, String> _tagNames = {}; // tagId → display name cache
 
@@ -55,7 +66,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
   String _origNotes = '';
   String _origLanguage = 'English';
   String _origScale = '';
-  String? _origFolderId;
+  List<String> _origFolderIds = [];
   List<String> _origTags = [];
   List<ChordLine> _origChordLines = [];
 
@@ -104,14 +115,38 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // See NoteEditorScreen: drop the IME connection when backgrounded and
+    // re-read the keyboard inset after the first frame on resume.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    } else if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final visible = View.of(context).viewInsets.bottom > 0;
+        if (_isKeyboardVisible != visible) {
+          setState(() => _isKeyboardVisible = visible);
+        }
+      });
+    }
+  }
+
   Future<void> _loadSong() async {
     setState(() => _isLoading = true);
     try {
       final repository = ref.read(songRepositoryProvider);
       final songTagRepo = ref.read(songTagRepositoryProvider);
+      final songFolderRepo = ref.read(songFolderRepositoryProvider);
       final tagRepo = ref.read(tagRepositoryProvider);
       final song = await repository.getSongById(widget.songId!);
       if (song != null && mounted) {
+        final folderIds =
+            await songFolderRepo.getSongbookIdsForEditing(song.id);
+
         // Load tag IDs from junction table and resolve names
         final ids = await songTagRepo.getTagIdsForSong(song.id);
         final names = <String, String>{};
@@ -130,6 +165,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           _language = song.language;
           _scale = song.scale;
           _folderId = song.folderId;
+          _folderIds.addAll(folderIds);
           _tagIds.addAll(ids);
           _tagNames.addAll(names);
           _chordLines.addAll(song.chordLinesList);
@@ -142,7 +178,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           _origNotes = song.notes;
           _origLanguage = song.language;
           _origScale = song.scale;
-          _origFolderId = song.folderId;
+          _origFolderIds = List.of(folderIds);
           _origTags = List.of(ids);
           _origChordLines = List.of(song.chordLinesList);
         });
@@ -180,6 +216,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
+          tooltip: l10n(context).close,
           icon: const Icon(Icons.close),
           onPressed: () => _handleClose(context),
         ),
@@ -187,8 +224,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         actions: [
           TextButton(
             onPressed: _isLoading ? null : _handleSave,
-            style: TextButton.styleFrom(foregroundColor: AppTheme.orange),
-            child: const Text('Save'),
+            style: TextButton.styleFrom(foregroundColor: context.accentInk(AppTheme.orange)),
+            child: Text(l10n(context).actionSave),
           ),
         ],
       ),
@@ -203,13 +240,13 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                       decoration: BoxDecoration(
                         color: Theme.of(context).scaffoldBackgroundColor,
                         border: Border(
-                          bottom: BorderSide(color: Colors.grey.shade200),
+                          bottom: BorderSide(color: context.hairline),
                         ),
                       ),
                       child: TabBar(
                         controller: _tabController,
-                        labelColor: AppTheme.orange,
-                        unselectedLabelColor: Colors.grey.shade600,
+                        labelColor: context.accentInk(AppTheme.orange),
+                        unselectedLabelColor: context.mutedText,
                         indicatorColor: AppTheme.orange,
                         tabs: const [
                           Tab(text: 'Lyrics'),
@@ -262,14 +299,14 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         Row(
           children: [
             Icon(Icons.sticky_note_2_outlined,
-                size: 16, color: Colors.grey.shade600),
+                size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
             const SizedBox(width: 6),
             Text(
-              'Notes',
+              l10n(context).navNotes,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: FontWeight.w600,
-                color: Colors.grey.shade700,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -279,7 +316,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           controller: _notesController,
           decoration: InputDecoration(
             hintText:
-                'Notes or references (author, source URL, performance notes...)',
+                l10n(context).notesOrReferencesAuthorSourceUrlPerformanceN,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
               borderSide: BorderSide.none,
@@ -296,15 +333,15 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
               ),
             ),
             hintStyle: TextStyle(
-              fontSize: 14,
-              color: Colors.grey.shade400,
+              fontSize: 16,
+              color: context.hintText,
               height: 1.5,
             ),
             contentPadding: const EdgeInsets.all(16),
           ),
           maxLines: null,
           minLines: 3,
-          style: const TextStyle(fontSize: 14, height: 1.5),
+          style: const TextStyle(fontSize: 16, height: 1.5),
           textCapitalization: TextCapitalization.sentences,
           textAlignVertical: TextAlignVertical.top,
         ),
@@ -316,8 +353,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
     return TextFormField(
       controller: _titleController,
       decoration: InputDecoration(
-        hintText: 'Song title',
-        prefixIcon: Icon(Icons.music_note, color: Colors.grey.shade400),
+        hintText: l10n(context).songTitle,
+        prefixIcon: Icon(Icons.music_note, color: context.hintText),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide.none,
@@ -336,7 +373,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         hintStyle: TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.w500,
-          color: Colors.grey.shade400,
+          color: context.hintText,
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -363,8 +400,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           // Songbook chip (folder-based)
           _buildMetadataChip(
             icon: Icons.library_books_outlined,
-            label: _selectedFolderName() ?? 'Songbook',
-            isPlaceholder: _folderId == null,
+            label: _selectedFolderLabel() ?? 'Songbook',
+            isPlaceholder: _selectedFolderLabel() == null,
             onTap: _showFolderPicker,
           ),
           const SizedBox(width: 8),
@@ -400,7 +437,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                 controller: _tagController,
                 focusNode: _tagInputFocusNode,
                 decoration: InputDecoration(
-                  hintText: 'Tag name...',
+                  hintText: l10n(context).tagName,
                   isDense: true,
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -410,20 +447,21 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(20),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
+                    borderSide: BorderSide(color: context.hairline),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(20),
                     borderSide: BorderSide(color: AppTheme.orange),
                   ),
                   suffixIcon: IconButton(
+                    tooltip: l10n(context).addTag,
                     icon: const Icon(Icons.check, size: 18),
                     onPressed: () => _submitTag(_tagController.text),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                   ),
                 ),
-                style: const TextStyle(fontSize: 13),
+                style: const TextStyle(fontSize: 14),
                 onSubmitted: _submitTag,
               ),
             )
@@ -451,12 +489,12 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: isPlaceholder
-                ? Colors.grey.shade100
+                ? context.subtleFill
                 : AppTheme.orange.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: isPlaceholder
-                  ? Colors.grey.shade300
+                  ? context.hairline
                   : AppTheme.orange.withValues(alpha: 0.3),
             ),
           ),
@@ -466,25 +504,25 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
               Icon(icon,
                   size: 16,
                   color: isPlaceholder
-                      ? Colors.grey.shade500
-                      : AppTheme.orange),
+                      ? context.mutedText
+                      : context.accentInk(AppTheme.orange)),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500,
                   color: isPlaceholder
-                      ? Colors.grey.shade500
-                      : AppTheme.orange,
+                      ? context.mutedText
+                      : context.accentInk(AppTheme.orange),
                 ),
               ),
               const SizedBox(width: 4),
               Icon(Icons.keyboard_arrow_down,
                   size: 16,
                   color: isPlaceholder
-                      ? Colors.grey.shade500
-                      : AppTheme.orange),
+                      ? context.mutedText
+                      : context.accentInk(AppTheme.orange)),
             ],
           ),
         ),
@@ -507,23 +545,27 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         children: [
           Text(
             displayName,
-            style: const TextStyle(
-              fontSize: 13,
+            style: TextStyle(
+              fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: Colors.white,
+              color: AppTheme.onAccent(AppTheme.orange),
             ),
           ),
           const SizedBox(width: 4),
-          GestureDetector(
-            onTap: () {
-              FocusScope.of(context).unfocus();
-              setState(() {
-                _tagIds.remove(tagId);
-                _tagNames.remove(tagId);
-              });
-            },
-            child: Icon(Icons.close,
-                size: 16, color: Colors.white.withValues(alpha: 0.8)),
+          Semantics(
+            button: true,
+            label: l10n(context).removeTag,
+            child: GestureDetector(
+              onTap: () {
+                FocusScope.of(context).unfocus();
+                setState(() {
+                  _tagIds.remove(tagId);
+                  _tagNames.remove(tagId);
+                });
+              },
+              child: Icon(Icons.close,
+                  size: 16, color: AppTheme.onAccent(AppTheme.orange)),
+            ),
           ),
         ],
       ),
@@ -544,21 +586,21 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: Colors.grey.shade100,
+            color: context.subtleFill,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.grey.shade300),
+            border: Border.all(color: context.hairline),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.add, size: 16, color: Colors.grey.shade600),
+              Icon(Icons.add, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
               const SizedBox(width: 4),
               Text(
-                'Add tag',
+                l10n(context).addTag,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.w500,
-                  color: Colors.grey.shade600,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -590,15 +632,15 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           ),
         ),
         hintStyle: TextStyle(
-          fontSize: 15,
-          color: Colors.grey.shade400,
+          fontSize: 16,
+          color: context.hintText,
           height: 1.6,
         ),
         contentPadding: const EdgeInsets.all(16),
       ),
       maxLines: null,
       minLines: 15,
-      style: const TextStyle(fontSize: 15, height: 1.6),
+      style: const TextStyle(fontSize: 16, height: 1.6),
       textCapitalization: TextCapitalization.sentences,
       textAlignVertical: TextAlignVertical.top,
     );
@@ -620,12 +662,12 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           ),
           child: Row(
             children: [
-              Icon(Icons.info_outline, size: 18, color: AppTheme.orange),
+              Icon(Icons.info_outline, size: 18, color: context.accentInk(AppTheme.orange)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Enter chords for each lyric line. Use spaces to separate chords (e.g. "G  D  Em  C").',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  l10n(context).enterChordsForEachLyricLineUseSpacesToSepara,
+                  style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -643,7 +685,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text('',
                     style: TextStyle(
-                        fontSize: 13, color: Colors.grey.shade400)),
+                        fontSize: 14, color: context.hintText)),
               );
             }
             final existing = _chordLines.where((c) => c.lineIndex == idx);
@@ -661,7 +703,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                     key: ValueKey('chord_input_${idx}_${lyricLine.hashCode}'),
                     initialValue: currentChords,
                     decoration: InputDecoration(
-                      hintText: 'Chords...',
+                      hintText: l10n(context).chords2,
                       isDense: true,
                       filled: true,
                       fillColor: AppTheme.orange.withValues(alpha: 0.05),
@@ -672,16 +714,16 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),
                       hintStyle: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey.shade400,
+                        fontSize: 14,
+                        color: context.hintText,
                         fontFamily: 'monospace',
                       ),
                     ),
-                    style: const TextStyle(
-                      fontSize: 14,
+                    style: TextStyle(
+                      fontSize: 16,
                       fontWeight: FontWeight.bold,
                       fontFamily: 'monospace',
-                      color: AppTheme.orange,
+                      color: context.accentInk(AppTheme.orange),
                     ),
                     textCapitalization: TextCapitalization.words,
                     autocorrect: false,
@@ -698,8 +740,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                     child: Text(
                       lyricLine,
                       style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.grey.shade600,
+                        fontSize: 14,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                         height: 1.4,
                       ),
                       maxLines: 1,
@@ -715,12 +757,12 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Colors.grey.shade50,
+              color: context.subtleFill,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              'Add lyrics first, then you can assign chords to each line.',
-              style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
+              l10n(context).addLyricsFirstThenYouCanAssignChordsToEachLi,
+              style: TextStyle(fontSize: 16, color: context.mutedText),
             ),
           ),
 
@@ -730,11 +772,11 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
 
         // Legacy inline chord field (for backward compatibility)
         Text(
-          'Or use inline notation',
+          l10n(context).orUseInlineNotation,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: 14,
             fontWeight: FontWeight.w600,
-            color: Colors.grey.shade600,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 8),
@@ -759,8 +801,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
               ),
             ),
             hintStyle: TextStyle(
-              fontSize: 14,
-              color: Colors.grey.shade400,
+              fontSize: 16,
+              color: context.hintText,
               height: 1.6,
             ),
             contentPadding: const EdgeInsets.all(16),
@@ -768,7 +810,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           maxLines: null,
           minLines: 8,
           style: const TextStyle(
-            fontSize: 15,
+            fontSize: 16,
             height: 1.6,
             fontFamily: 'monospace',
           ),
@@ -790,6 +832,9 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
 
   void _showScalePicker() {
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -801,7 +846,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'Select Key',
+                l10n(context).selectKey,
                 style: Theme.of(context)
                     .textTheme
                     .titleMedium
@@ -822,10 +867,10 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                             ? Icons.check_circle
                             : Icons.circle_outlined,
                         color: _scale.isEmpty
-                            ? AppTheme.orange
-                            : Colors.grey,
+                            ? context.accentInk(AppTheme.orange)
+                            : context.mutedText,
                       ),
-                      title: const Text('No key set'),
+                      title: Text(l10n(context).noKeySet),
                       onTap: () {
                         setState(() => _scale = '');
                         Navigator.pop(context);
@@ -834,11 +879,11 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                     // Major keys header
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Text('Major',
+                      child: Text(l10n(context).major,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           )),
                     ),
                     ...ChordTransposer.majorKeys.map((key) => ListTile(
@@ -847,8 +892,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                                 ? Icons.check_circle
                                 : Icons.circle_outlined,
                             color: _scale == key
-                                ? AppTheme.orange
-                                : Colors.grey,
+                                ? context.accentInk(AppTheme.orange)
+                                : context.mutedText,
                           ),
                           title: Text(key),
                           dense: true,
@@ -860,11 +905,11 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                     // Minor keys header
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Text('Minor',
+                      child: Text(l10n(context).minor,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           )),
                     ),
                     ...ChordTransposer.minorKeys.map((key) => ListTile(
@@ -873,8 +918,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                                 ? Icons.check_circle
                                 : Icons.circle_outlined,
                             color: _scale == key
-                                ? AppTheme.orange
-                                : Colors.grey,
+                                ? context.accentInk(AppTheme.orange)
+                                : context.mutedText,
                           ),
                           title: Text(key),
                           dense: true,
@@ -896,6 +941,9 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
 
   void _showLanguagePicker() {
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -907,7 +955,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'Select Language',
+                l10n(context).selectLanguage,
                 style: Theme.of(context)
                     .textTheme
                     .titleMedium
@@ -921,8 +969,8 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
                         ? Icons.check_circle
                         : Icons.circle_outlined,
                     color: lang == _language
-                        ? AppTheme.orange
-                        : Colors.grey,
+                        ? context.accentInk(AppTheme.orange)
+                        : context.mutedText,
                   ),
                   title: Text(lang),
                   onTap: () {
@@ -937,67 +985,127 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
     );
   }
 
-  String? _selectedFolderName() {
-    if (_folderId == null) return null;
+  /// Names of the chosen songbooks that still exist, primary first.
+  List<String> _selectedFolderNames() {
     final folders = ref.read(songFoldersStreamProvider).valueOrNull ?? [];
-    for (final folder in folders) {
-      if (folder.id == _folderId) return folder.name;
-    }
-    return null;
+    final byId = {for (final f in folders) f.id: f.name};
+    return [
+      for (final id in _folderIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+  }
+
+  /// "Hymns", or "Hymns +2" when the song is in more than one songbook.
+  String? _selectedFolderLabel() {
+    final names = _selectedFolderNames();
+    if (names.isEmpty) return null;
+    return names.length == 1
+        ? names.first
+        : '${names.first} +${names.length - 1}';
   }
 
   void _showFolderPicker() {
-    final folders = ref.read(songFoldersStreamProvider).valueOrNull ?? [];
+    // A failed read used to open a picker with nothing in it, which reads as
+    // "you have no songbooks" — a statement about the user's data made from a
+    // query that never returned.
+    final foldersAsync = ref.read(songFoldersStreamProvider);
+    if (foldersAsync.hasError) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(UserFacingError.forLoad(
+          foldersAsync.error,
+          what: l10n(context).songbooks.toLowerCase(),
+        )),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final folders = foldersAsync.valueOrNull ?? [];
+    final liveIds = folders.map((f) => f.id).toSet();
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
+      isScrollControlled: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'Select Songbook',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: Icon(
-                _folderId == null ? Icons.check_circle : Icons.circle_outlined,
-                color:
-                    _folderId == null ? AppTheme.orange : Colors.grey,
-              ),
-              title: const Text('No songbook'),
-              onTap: () {
-                setState(() => _folderId = null);
-                Navigator.pop(context);
-              },
-            ),
-            ...folders.map((folder) => ListTile(
-                  leading: Icon(
-                    _folderId == folder.id
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    color: _folderId == folder.id
-                        ? AppTheme.orange
-                        : Colors.grey,
+      // A checklist: a song can be in several songbooks, so a tap toggles
+      // one rather than choosing it and closing.
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          void update(VoidCallback change) {
+            setState(change);
+            setSheetState(() {});
+          }
+
+          final noneChosen = !_folderIds.any(liveIds.contains);
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n(context).selectSongbook,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(l10n(context).done),
+                      ),
+                    ],
                   ),
-                  title: Text(folder.name),
-                  onTap: () {
-                    setState(() => _folderId = folder.id);
-                    Navigator.pop(context);
-                  },
-                )),
-            const SizedBox(height: 16),
-          ],
-        ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      ListTile(
+                        leading: Icon(
+                          noneChosen
+                              ? Icons.check_circle
+                              : Icons.circle_outlined,
+                          color: noneChosen
+                              ? context.accentInk(AppTheme.orange)
+                              : context.decorativeInk,
+                        ),
+                        title: Text(l10n(context).noSongbook),
+                        onTap: () => update(
+                            () => _folderIds.removeWhere(liveIds.contains)),
+                      ),
+                      ...folders.map((folder) {
+                        final chosen = _folderIds.contains(folder.id);
+                        return CheckboxListTile(
+                          value: chosen,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          activeColor: context.accentInk(AppTheme.orange),
+                          title: Text(folder.name),
+                          onChanged: (_) => update(() {
+                            if (chosen) {
+                              _folderIds.remove(folder.id);
+                            } else {
+                              _folderIds.add(folder.id);
+                            }
+                          }),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1049,7 +1157,7 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           _notesController.text != _origNotes ||
           _language != _origLanguage ||
           _scale != _origScale ||
-          _folderId != _origFolderId ||
+          !_setEquals(_folderIds, _origFolderIds) ||
           !_listEquals(_tagIds, _origTags) ||
           !_listEquals(_chordLines, _origChordLines);
     }
@@ -1064,6 +1172,9 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
         _notesController.text.isNotEmpty;
   }
 
+  static bool _setEquals<T>(List<T> a, List<T> b) =>
+      a.toSet().length == b.toSet().length && a.toSet().containsAll(b);
+
   static bool _listEquals<T>(List<T> a, List<T> b) {
     if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i++) {
@@ -1077,20 +1188,20 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
       showDialog(
         context: outerContext,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Discard changes?'),
-          content: const Text(
-              'You have unsaved changes. Are you sure you want to discard them?'),
+          title: Text(l10n(context).discardChanges),
+          content: Text(
+              l10n(context).youHaveUnsavedChangesAreYouSureYouWantToDisc),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+              child: Text(l10n(context).actionCancel),
             ),
             TextButton(
               onPressed: () {
                 Navigator.pop(dialogContext);
                 outerContext.pop();
               },
-              child: const Text('Discard'),
+              child: Text(l10n(context).discard),
             ),
           ],
         ),
@@ -1107,46 +1218,62 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
       try {
         final repository = ref.read(songRepositoryProvider);
         final songTagRepo = ref.read(songTagRepositoryProvider);
+        final songFolderRepo = ref.read(songFolderRepositoryProvider);
         final userId = ref.read(currentUserIdProvider);
+        final liveFolderIds = {
+          ...?ref.read(songFoldersStreamProvider).valueOrNull?.map((f) => f.id),
+        };
+        final primaryFolderId = SongFolderRepository.choosePrimary(
+          _folderId,
+          _folderIds,
+          live: liveFolderIds,
+        );
 
-        String songId;
-        if (_isEditMode) {
-          songId = widget.songId!;
-          final bookText = _bookController.text.trim();
-          await repository.updateSong(
-            id: songId,
-            title: _titleController.text.trim(),
-            folderId: _folderId,
-            clearFolderId: _folderId == null,
-            lyrics: _lyricsController.text,
-            chords: _chordsController.text,
-            scale: _scale,
-            chordLines: _chordLines,
-            language: _language,
-            book: bookText.isNotEmpty ? bookText : null,
-            clearBook: bookText.isEmpty,
-            notes: _notesController.text,
-          );
-        } else {
-          final song = await repository.createSong(
-            userId: userId,
-            title: _titleController.text.trim(),
-            folderId: _folderId,
-            lyrics: _lyricsController.text,
-            chords: _chordsController.text,
-            scale: _scale,
-            chordLines: _chordLines,
-            language: _language,
-            book: _bookController.text.trim().isNotEmpty
-                ? _bookController.text.trim()
-                : null,
-            notes: _notesController.text,
-          );
-          songId = song.id;
-        }
+        // The song, its tags and its songbooks in one transaction: saved
+        // separately, a failure after the first left the song changed (a new
+        // primary songbook, say) while the screen said it had not saved.
+        await ref.read(syncDatabaseProvider).transaction(() async {
+          final String songId;
+          if (_isEditMode) {
+            songId = widget.songId!;
+            final bookText = _bookController.text.trim();
+            await repository.updateSong(
+              id: songId,
+              title: _titleController.text.trim(),
+              folderId: primaryFolderId,
+              clearFolderId: primaryFolderId == null,
+              lyrics: _lyricsController.text,
+              chords: _chordsController.text,
+              scale: _scale,
+              chordLines: _chordLines,
+              language: _language,
+              book: bookText.isNotEmpty ? bookText : null,
+              clearBook: bookText.isEmpty,
+              notes: _notesController.text,
+            );
+          } else {
+            final song = await repository.createSong(
+              userId: userId,
+              title: _titleController.text.trim(),
+              folderId: primaryFolderId,
+              lyrics: _lyricsController.text,
+              chords: _chordsController.text,
+              scale: _scale,
+              chordLines: _chordLines,
+              language: _language,
+              book: _bookController.text.trim().isNotEmpty
+                  ? _bookController.text.trim()
+                  : null,
+              notes: _notesController.text,
+            );
+            songId = song.id;
+          }
 
-        // Save tags via junction table
-        await songTagRepo.setTagsForSong(songId, _tagIds, userId);
+          // Save tags via junction table
+          await songTagRepo.setTagsForSong(songId, _tagIds, userId);
+          // One link per chosen songbook, the primary included.
+          await songFolderRepo.setFoldersForSong(songId, _folderIds, userId);
+        });
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1164,9 +1291,9 @@ class _AddSongScreenState extends ConsumerState<AddSongScreen>
           setState(() => _isLoading = false);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Error saving song: $e'),
+              content: Text(UserFacingError.message(e, action: 'save this song')),
               behavior: SnackBarBehavior.floating,
-              backgroundColor: Colors.red,
+              backgroundColor: AppTheme.errorSurface,
             ),
           );
         }

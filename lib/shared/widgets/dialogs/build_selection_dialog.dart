@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/services/app_update_service.dart';
+import '../../../core/theme/theme_colors.dart';
+import '../../../l10n/l10n.dart';
+import '../../utils/date_format.dart';
 
 /// QA-only picker that shows the most recent builds from the S3 manifest.
 ///
@@ -35,8 +38,8 @@ class BuildSelectionDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Text(
-        'Available builds',
+      title: Text(
+        l10n(context).availableBuilds,
         style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
       ),
       contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 0),
@@ -46,11 +49,11 @@ class BuildSelectionDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(horizontal: 24),
               child: Text(
-                'Select a build to download and install.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
+                l10n(context).selectABuildToDownloadAndInstall,
+                style: TextStyle(fontSize: 14, color: context.mutedText),
               ),
             ),
             const SizedBox(height: 8),
@@ -77,7 +80,7 @@ class BuildSelectionDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: Text(l10n(context).close),
         ),
       ],
     );
@@ -104,9 +107,9 @@ class _BuildTile extends StatelessWidget {
 
     return ListTile(
       onTap: onTap,
-      leading: const Icon(
+      leading: Icon(
         Icons.android_outlined,
-        color: Color(0xFF6B7280),
+        color: context.mutedText,
       ),
       title: Row(
         children: [
@@ -114,7 +117,7 @@ class _BuildTile extends StatelessWidget {
             child: Text(
               entry.displayLabel,
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 16,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -127,10 +130,10 @@ class _BuildTile extends StatelessWidget {
                 color: const Color(0xFFE0F2FE),
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: const Text(
-                'Installed',
+              child: Text(
+                l10n(context).installed,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: Color(0xFF075985),
                 ),
@@ -145,21 +148,17 @@ class _BuildTile extends StatelessWidget {
               subtitleParts.join(' · '),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+              style: TextStyle(fontSize: 13, color: context.mutedText),
             ),
-      trailing: const Icon(Icons.download, size: 18, color: Color(0xFF6B7280)),
+      trailing: Icon(Icons.download, size: 18, color: context.mutedText),
     );
   }
 
   String _formatDate(int millis) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    final dt = DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
-    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final ampm = dt.hour < 12 ? 'AM' : 'PM';
-    final mm = dt.minute.toString().padLeft(2, '0');
-    return '${dt.day} ${months[dt.month - 1]}, $hour12:$mm $ampm';
+    // Was hand-rolled: day-before-month (the only site in the app that did),
+    // plus a manual 12-hour clock with hardcoded AM/PM. Both are locale
+    // conventions — most of the world reads 15:06, not 3:06 PM.
+    return formatDateAndTime(
+        DateTime.fromMillisecondsSinceEpoch(millis).toLocal());
   }
 }

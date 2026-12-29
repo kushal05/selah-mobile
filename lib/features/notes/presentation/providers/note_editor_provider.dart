@@ -15,7 +15,9 @@ import '../../domain/models/editor_operation.dart';
 import '../../domain/models/note.dart';
 import '../../domain/models/note_section.dart';
 import '../../domain/models/text_span_format.dart';
+import '../../domain/services/inline_tag_parser.dart';
 import '../widgets/editor/formatted_text_controller.dart';
+import '../../../../core/sync/providers/sync_providers.dart';
 import 'database_provider.dart';
 
 /// UI state for the editor (ephemeral)
@@ -246,7 +248,29 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
 
   /// Debounce timer for auto-save
   Timer? _saveTimer;
-  static const _saveDebounce = Duration(milliseconds: 300);
+
+  /// How long the editor waits after the last edit before writing.
+  ///
+  /// This is a restarting debounce, so it never fires while someone is typing
+  /// continuously — it fires in the gaps. At 300ms the gap between two words
+  /// was usually long enough, so composing a paragraph wrote the note once
+  /// per word or so. Each of those writes reads the note, reads every block,
+  /// checks the revision window, writes the row and appends an oplog entry —
+  /// and because drift re-emits a watched query on any write to the table, it
+  /// also re-delivers the whole notes list to every screen watching it, which
+  /// is all of them: tabs live in a StatefulShellRoute.indexedStack and stay
+  /// mounted once visited.
+  ///
+  /// One second clears the inter-word pauses and fires at clause and sentence
+  /// boundaries instead, which is where the writes actually belong.
+  ///
+  /// What this costs: on a hard kill — an OOM kill or a crash, not a normal
+  /// exit — up to a second of typing. Every graceful path already force-saves,
+  /// on leaving the screen and on
+  /// AppLifecycleState.paused/inactive/detached, so this window does not apply
+  /// to backgrounding or navigating away. Undo is in memory and unaffected,
+  /// and revisions are separately capped at one per thirty seconds.
+  static const _saveDebounce = Duration(seconds: 1);
 
   /// Block text controllers (managed here, not in widgets)
   final Map<String, TextEditingController> _blockControllers = {};
@@ -322,8 +346,23 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
       final note = await repository.getNoteById(noteId);
 
       if (note != null) {
-        final tagIds = await repository.getTagsForNote(noteId);
-        state = NoteEditorState.fromNote(note, tagIds: tagIds);
+        final stored = await repository.getTagsForNote(noteId);
+        state = NoteEditorState.fromNote(note, tagIds: stored);
+
+        // Subtract what the content already implies, so state.tagIds holds
+        // only the tags chosen by hand. Without this, a tag derived from
+        // `#faith` would come back as a manual one on the next open and then
+        // deleting the text would no longer remove it.
+        final derived = <String>{
+          ...await _resolveTagNames(_inlineTagNames(), create: false),
+          ..._verseTagIds(),
+        };
+        if (derived.isNotEmpty) {
+          state = state.copyWith(
+            tagIds: stored.where((id) => !derived.contains(id)).toList(),
+          );
+        }
+        _repairCorruptedReferenceBlocks();
         _initializeBlockControllers();
       } else {
         state = state.copyWith(
@@ -336,6 +375,34 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
         isLoading: false,
         error: 'Failed to load note: $e',
       );
+    }
+  }
+
+  /// Repairs Bible cards whose content had the text of the line below appended
+  /// to it by an earlier backspace bug. The reference JSON is intact in front
+  /// of the stray text, so the card gets it back and the stray text becomes
+  /// the line under the card again. Marks the note dirty so the repair saves.
+  void _repairCorruptedReferenceBlocks() {
+    var document = state.document;
+    var repaired = false;
+    for (final block in List<EditorBlock>.of(document.blocks)) {
+      if (block.type != BlockType.bibleReference) continue;
+      final parts = BibleReference.splitContent(block.content);
+      if (parts == null || parts.trailing.trim().isEmpty) continue;
+      if (BibleReference.tryParseContent(parts.json) == null) continue;
+
+      document = document.updateBlock(
+          block.id, block.copyWith(content: parts.json));
+      document = document.insertBlockAfter(
+        block.id,
+        EditorBlock.paragraph(section: block.section)
+            .copyWith(content: parts.trailing.trim()),
+      );
+      repaired = true;
+    }
+    if (repaired) {
+      state = state.copyWith(document: document, isDirty: true);
+      _scheduleSave();
     }
   }
 
@@ -837,6 +904,14 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
     final previousBlock = state.document.getPreviousBlockInSection(blockId);
     if (previousBlock == null) return; // First block in section, can't merge
 
+    // A Bible card has no text to merge into. Backspace on an empty line drops
+    // the line and moves up to the nearest text line; on a line with text it
+    // does nothing, so the card is never corrupted.
+    if (previousBlock.type == BlockType.bibleReference) {
+      if (block.content.isEmpty) deleteEmptyBlock(blockId);
+      return;
+    }
+
     final mergeOffset = previousBlock.content.length;
 
     // Merge content
@@ -884,6 +959,41 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
       isDirty: true,
     );
     _scheduleSave();
+    _placeCursorAfterFrame(previousBlock.id, mergeOffset);
+  }
+
+  /// Puts the caret in [blockId] at [offset] once the frame has rebuilt.
+  ///
+  /// For Backspace only: at the start of a block it removes the block and moves
+  /// into the one above. Not for every delete — removing a Bible verse from its
+  /// menu goes through the same deletion, and focusing a line there brought the
+  /// keyboard up unasked.
+  ///
+  /// Setting `focusedBlockId` alone left the move to whatever took focus
+  /// next, and that field brought back its own last caret — wherever the person
+  /// had last clicked in it — instead of the join point or the end of its text.
+  /// So the target field is focused and given its caret here, the way
+  /// [splitBlock] does for the block it creates.
+  /// Drops focus once the frame has rebuilt, for when a deleted block leaves no
+  /// text line to move into. Without it Flutter restores the old caret.
+  void _unfocusAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    });
+  }
+
+  void _placeCursorAfterFrame(String blockId, int offset) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final focusNode = _blockFocusNodes[blockId];
+      final controller = _blockControllers[blockId];
+      if (controller != null) {
+        controller.selection = TextSelection.collapsed(
+            offset: offset.clamp(0, controller.text.length));
+      }
+      if (focusNode != null && focusNode.canRequestFocus) {
+        focusNode.requestFocus();
+      }
+    });
   }
 
   /// Delete a block by ID regardless of its content (e.g. Bible reference blocks).
@@ -904,7 +1014,13 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
     // collapse the two reference cards back onto the same line.
     if (_isReferenceSeparator(blockId)) return;
 
-    _deleteBlockInternal(blockId);
+    // Backspace on an empty line: the caret goes on into the line above.
+    final target = _deleteBlockInternal(blockId);
+    if (target != null) {
+      _placeCursorAfterFrame(target.blockId, target.offset);
+    } else {
+      _unfocusAfterFrame();
+    }
   }
 
   bool _isReferenceSeparator(String blockId) {
@@ -922,9 +1038,31 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
         next.type == BlockType.bibleReference;
   }
 
-  void _deleteBlockInternal(String blockId) {
-    final previousBlock = state.document.getPreviousBlock(blockId);
-    final nextBlock = state.document.getNextBlock(blockId);
+  /// Removes [blockId] and returns where the cursor now belongs — the end of
+  /// the nearest text block before it, or else the start of the nearest one
+  /// after — or null if there is none. Bible cards are skipped: they have no
+  /// text field to hold a caret. Records that in state; moving the caret
+  /// there is left to the caller.
+  EditorCursor? _deleteBlockInternal(String blockId) {
+    // Find the target on the document as it was, before the block goes.
+    final blocks = state.document.blocks;
+    final index = state.document.getBlockIndex(blockId) ?? -1;
+    EditorBlock? previousText;
+    for (var i = index - 1; i >= 0; i--) {
+      if (blocks[i].type != BlockType.bibleReference) {
+        previousText = blocks[i];
+        break;
+      }
+    }
+    EditorBlock? nextText;
+    if (previousText == null) {
+      for (var i = index + 1; i < blocks.length; i++) {
+        if (blocks[i].type != BlockType.bibleReference) {
+          nextText = blocks[i];
+          break;
+        }
+      }
+    }
 
     // Delete block
     final updatedDocument = state.document.deleteBlock(blockId);
@@ -937,13 +1075,16 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
     _committedContent.remove(blockId);
     _committedCursorOffset.remove(blockId);
 
-    // Move cursor to previous or next block
-    final targetBlock = previousBlock ?? nextBlock;
-    if (targetBlock == null) return;
+    final targetBlock = previousText ?? nextText;
+    if (targetBlock == null) {
+      state = state.copyWith(document: updatedDocument, isDirty: true);
+      _scheduleSave();
+      return null;
+    }
 
-    final newCursor = previousBlock != null
-        ? EditorCursor.atEnd(previousBlock.id, previousBlock.content.length)
-        : EditorCursor.atStart(nextBlock!.id);
+    final newCursor = previousText != null
+        ? EditorCursor.atEnd(previousText.id, previousText.content.length)
+        : EditorCursor.atStart(nextText!.id);
 
     state = state.copyWith(
       document: updatedDocument,
@@ -953,6 +1094,7 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
       isDirty: true,
     );
     _scheduleSave();
+    return newCursor;
   }
 
   // ==================== Block Type Operations ====================
@@ -1830,7 +1972,16 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
     _saveTimer = Timer(_saveDebounce, _save);
   }
 
-  Future<void> _save() async {
+  /// [finalising] means the user is done with this note for now — they left
+  /// the screen or the app went to the background — as opposed to the 300ms
+  /// autosave that fires while they are still working.
+  ///
+  /// It is what decides whether a `#word` may *create* a tag. An autosave
+  /// fires a third of a second after the last keystroke, which is a perfectly
+  /// ordinary pause in the middle of typing a word, so creating on autosave
+  /// turned "#faith" into four tags — f, fa, fai, faith — and every pause
+  /// while thinking left another one behind forever.
+  Future<void> _save({bool finalising = false}) async {
     if (!state.isDirty || state.isSaving) return;
 
     // Mark as saving and clear dirty flag upfront.
@@ -1854,9 +2005,10 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
             break;
           }
         }
-        if (title.isEmpty) {
-          title = 'Untitled Note';
-        }
+        // Left empty rather than stamped with a title the user never wrote:
+        // they would reopen the note to find the field they were meant to
+        // fill already occupied. Lists render it via Note.displayTitle.
+
       }
 
       if (state.isNewNote) {
@@ -1877,8 +2029,10 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
         await repository.createNote(note);
         if (_disposed) return;
 
-        if (state.tagIds.isNotEmpty) {
-          await repository.setTagsForNote(noteId, state.tagIds);
+        final effectiveTags = await _effectiveTagIds(create: finalising);
+        if (_disposed) return;
+        if (effectiveTags.isNotEmpty) {
+          await repository.setTagsForNote(noteId, effectiveTags);
           if (_disposed) return;
         }
 
@@ -1901,7 +2055,9 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
 
         await repository.updateNote(updatedNote);
         if (_disposed) return;
-        await repository.setTagsForNote(updatedNote.id, state.tagIds);
+        final effectiveTags = await _effectiveTagIds(create: finalising);
+        if (_disposed) return;
+        await repository.setTagsForNote(updatedNote.id, effectiveTags);
         if (_disposed) return;
 
         state = state.copyWith(
@@ -1923,6 +2079,69 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
         error: 'Failed to save: $e',
       );
     }
+  }
+
+  // ==================== Derived tags ====================
+
+  /// Tag names written as `#word` anywhere in the note's text.
+  Set<String> _inlineTagNames() {
+    final names = <String>{};
+    for (final block in state.document.blocks) {
+      if (block.type == BlockType.bibleReference) continue;
+      names.addAll(InlineTagParser.names(block.content));
+    }
+    return names;
+  }
+
+  /// Tag ids put on the note's Bible reference blocks.
+  Set<String> _verseTagIds() {
+    final ids = <String>{};
+    for (final block in state.document.blocks) {
+      if (block.type != BlockType.bibleReference) continue;
+      try {
+        final ref = BibleReference.fromJson(
+          jsonDecode(block.content) as Map<String, dynamic>,
+        );
+        ids.addAll(ref.tagIds);
+      } catch (_) {
+        // A block whose JSON will not parse is already rendered as an empty
+        // reference; it contributes no tags rather than failing the save.
+      }
+    }
+    return ids;
+  }
+
+  /// Resolves `#word` names to tag ids, creating tags that do not exist yet.
+  ///
+  /// [create] is false while loading, where the point is to recognise tags
+  /// that already exist — opening a note should not write new ones.
+  Future<Set<String>> _resolveTagNames(
+    Set<String> names, {
+    required bool create,
+  }) async {
+    if (names.isEmpty) return const {};
+    final repo = _ref.read(tagRepositoryProvider);
+    final userId = _ref.read(currentUserIdProvider);
+    final ids = <String>{};
+    for (final name in names) {
+      final tag = create
+          ? await repo.getOrCreateTag(name, userId)
+          : await repo.getTagByName(name, userId);
+      if (tag != null) ids.add(tag.id);
+    }
+    return ids;
+  }
+
+  /// What the note's tags should be: the ones chosen by hand, plus the ones
+  /// the note's own content implies.
+  ///
+  /// Derived tags are recomputed from the document every save rather than
+  /// remembered, which is what makes deleting `#faith` remove the tag: the
+  /// name is simply no longer there to derive. A tag that is also manual, or
+  /// also on a verse, survives the text going away.
+  Future<List<String>> _effectiveTagIds({required bool create}) async {
+    final inline = await _resolveTagNames(_inlineTagNames(), create: create);
+    return <String>{...state.tagIds, ...inline, ..._verseTagIds()}.toList();
   }
 
   // ==================== Bible Reference Operations ====================
@@ -2109,6 +2328,9 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
       insertedAt: DateTime.now().millisecondsSinceEpoch,
       display: const BibleVerseDisplay(),
       pending: false,
+      // Carried over. This builds a fresh reference, so without it correcting
+      // a chapter number would silently drop the tags on that verse.
+      tagIds: _referenceTagIds(block.content),
     );
 
     final updatedBlock = block.copyWith(
@@ -2122,6 +2344,59 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
     );
     _scheduleSave();
   }
+
+  /// Tag ids on the reference encoded in [blockContent], or empty if it will
+  /// not parse.
+  List<String> _referenceTagIds(String blockContent) {
+    try {
+      return BibleReference.fromJson(
+        jsonDecode(blockContent) as Map<String, dynamic>,
+      ).tagIds;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Replaces the tags on a Bible reference block.
+  ///
+  /// Rides the same debounced save as every other block edit, so a verse tag
+  /// reaches the note's tags through the usual path rather than a second one.
+  void updateBibleReferenceTags({
+    required String blockId,
+    required List<String> tagIds,
+  }) {
+    final block = state.document.getBlockById(blockId);
+    if (block == null || block.type != BlockType.bibleReference) return;
+
+    final BibleReference existing;
+    try {
+      existing = BibleReference.fromJson(
+        jsonDecode(block.content) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      // Nothing to attach tags to; leave the block exactly as it is rather
+      // than replacing it with an empty reference.
+      return;
+    }
+
+    final updated = existing.copyWith(tagIds: tagIds);
+    if (updated == existing) return;
+
+    state = state.copyWith(
+      document: state.document.updateBlock(
+        blockId,
+        block.copyWith(content: jsonEncode(updated.toJson())),
+      ),
+      isDirty: true,
+    );
+    _scheduleSave();
+  }
+
+  /// The tags this note would be saved with. Exposed so the lifecycle can be
+  /// asserted without driving a full save through the database.
+  @visibleForTesting
+  Future<List<String>> effectiveTagIds({bool create = true}) =>
+      _effectiveTagIds(create: create);
 
   // ==================== Section Operations ====================
 
@@ -2221,7 +2496,7 @@ class NoteEditorNotifier extends StateNotifier<NoteEditorState> {
   /// Force save immediately (for app lifecycle events)
   Future<void> forceSave() async {
     _saveTimer?.cancel();
-    await _save();
+    await _save(finalising: true);
   }
 
   @override

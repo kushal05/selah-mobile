@@ -62,6 +62,7 @@ enum OplogEntityType {
   prayerTag,
   prayerPerson,
   songTag,
+  songFolder,
   pendingGroupMember,
   promisePrayerLink,
   entityAccess,
@@ -71,7 +72,14 @@ enum OplogEntityType {
   bibleReferenceHistory,
   // Flutter-only pending Worker support (same pattern as feedbackThread).
   bibleHighlight,
-  habitLog;
+  // Flutter-only pending Worker support, like bibleHighlight.
+  bibleVerseNote,
+  habitLog,
+  highlightPalette,
+  verseList,
+  verseListItem,
+  readingPlan,
+  readingPlanProgress;
 
   String toDbValue() {
     switch (this) {
@@ -129,6 +137,8 @@ enum OplogEntityType {
         return 'prayer_person';
       case OplogEntityType.songTag:
         return 'song_tag';
+      case OplogEntityType.songFolder:
+        return 'song_folder';
       case OplogEntityType.pendingGroupMember:
         return 'pending_group_member';
       case OplogEntityType.promisePrayerLink:
@@ -145,8 +155,20 @@ enum OplogEntityType {
         return 'bible_reference_history';
       case OplogEntityType.bibleHighlight:
         return 'bible_highlight';
+      case OplogEntityType.bibleVerseNote:
+        return 'bible_verse_note';
       case OplogEntityType.habitLog:
         return 'habit_log';
+      case OplogEntityType.highlightPalette:
+        return 'highlight_palette';
+      case OplogEntityType.verseList:
+        return 'verse_list';
+      case OplogEntityType.verseListItem:
+        return 'verse_list_item';
+      case OplogEntityType.readingPlan:
+        return 'reading_plan';
+      case OplogEntityType.readingPlanProgress:
+        return 'reading_plan_progress';
     }
   }
 
@@ -206,6 +228,8 @@ enum OplogEntityType {
         return OplogEntityType.prayerPerson;
       case 'song_tag':
         return OplogEntityType.songTag;
+      case 'song_folder':
+        return OplogEntityType.songFolder;
       case 'pending_group_member':
         return OplogEntityType.pendingGroupMember;
       case 'promise_prayer_link':
@@ -222,8 +246,20 @@ enum OplogEntityType {
         return OplogEntityType.bibleReferenceHistory;
       case 'bible_highlight':
         return OplogEntityType.bibleHighlight;
+      case 'bible_verse_note':
+        return OplogEntityType.bibleVerseNote;
       case 'habit_log':
         return OplogEntityType.habitLog;
+      case 'highlight_palette':
+        return OplogEntityType.highlightPalette;
+      case 'verse_list':
+        return OplogEntityType.verseList;
+      case 'verse_list_item':
+        return OplogEntityType.verseListItem;
+      case 'reading_plan':
+        return OplogEntityType.readingPlan;
+      case 'reading_plan_progress':
+        return OplogEntityType.readingPlanProgress;
       default:
         throw ArgumentError('Unknown entity type: $value');
     }

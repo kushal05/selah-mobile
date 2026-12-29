@@ -25,6 +25,8 @@ abstract class Routes {
   static const notificationSettings = '/home/settings/notifications';
   static const changelog = '/home/settings/changelog';
   static const bibleVersions = '/home/settings/bible-versions';
+  static const highlightColors = '/home/settings/highlight-colors';
+  static const lockScreenVerses = '/home/settings/lock-screen-verses';
 
   /* ───────────── Search ───────────── */
   static const search = '/search';
@@ -34,11 +36,24 @@ abstract class Routes {
   static const bibleChapter = '/bible/chapter';
   static const bibleHistory = '/bible/history';
   static const bibleSearch = '/bible-search';
+  static const verseLists = '/bible/lists';
+  static String verseListFor(String id) => '/bible/lists/$id';
+  static const readingPlans = '/bible/plans';
+
+  /// Start a plan: a ready-made one by its key, else one of your own.
+  static String readingPlanNew([String? template]) =>
+      '/bible/plans/new${template == null ? '' : '?template=$template'}';
+  static String readingPlanFor(String id) => '/bible/plans/$id';
+  static String readingPlanCompleteFor(String id) => '/bible/plans/$id/complete';
 
   /* ───────────── Notes ───────────── */
   static const notesHome = '/notes';
   static const noteDetail = '/notes/:noteId';
   static const noteHistory = '/notes/:noteId/history';
+  static const noteEdit = '/notes/:noteId/edit';
+
+  /// The editor for an existing note.
+  static String noteEditFor(String noteId) => '/notes/$noteId/edit';
 
   /* ───────────── Prayers ───────────── */
   static const prayers = '/prayers';
@@ -48,6 +63,10 @@ abstract class Routes {
   /* ───────────── Promises ───────────── */
   static const promises = '/promises';
   static const promiseNew = '/promises/new';
+
+  /// New promise that is linked to [prayerId] once saved.
+  static String promiseNewForPrayer(String prayerId) =>
+      '/promises/new?linkToPrayerId=${Uri.encodeQueryComponent(prayerId)}';
   static const promiseDetail = '/promises/:promiseId';
   static const promiseEdit = '/promises/:promiseId/edit';
 
@@ -55,6 +74,7 @@ abstract class Routes {
   static const songs = '/songs';
   static const songNew = '/songs/new';
   static const songSearch = '/songs/search';
+  static const songCatalogDetail = '/songs/catalog/:catalogSongId';
   static const songDetail = '/songs/:songId';
   static const songEdit = '/songs/:songId/edit';
 
@@ -104,6 +124,15 @@ abstract class Routes {
   static String prayerCollaborators(String prayerId) =>
       '/prayers/$prayerId/collaborators';
 
+  /// Generate the Social-tab detail route for a specific person.
+  ///
+  /// Navigate here rather than to the legacy `/people/:personId` below.
+  /// Unlike the legacy group and friend paths, which do have redirects
+  /// registered, no `/people` route is registered in the router at all — so
+  /// pushing one resolves to nothing. The constants are kept only so an old
+  /// stored path can still be recognised.
+  static String socialPerson(String personId) => '/social/people/$personId';
+
   // ───────────── Deep Link URL Builders ─────────────
 
   /// Base URL for deep links.
@@ -133,8 +162,12 @@ abstract class Routes {
 
   /// Build a shareable deep link URL for a Bible chapter.
   /// Uses the path-based format: /bible/{bookId}/{chapter}?t={translation}&v={verse}
-  static String bibleDeepLink(int bookId, int chapter,
-      {String? translation, int? verse}) {
+  static String bibleDeepLink(
+    int bookId,
+    int chapter, {
+    String? translation,
+    int? verse,
+  }) {
     var url = '$_deepLinkBase/bible/$bookId/$chapter';
     final params = <String>[];
     if (translation != null && translation != 'KJV') {
@@ -149,28 +182,49 @@ abstract class Routes {
 
   /// @deprecated Use socialPeople instead
   static const people = '/people';
+
   /// @deprecated Use socialPersonNew instead
   static const personNew = '/people/new';
+
   /// @deprecated Use socialPersonDetail instead
   static const personDetail = '/people/:personId';
+
   /// @deprecated Use socialPersonEdit instead
   static const personEdit = '/people/:personId/edit';
 
   /// @deprecated Use socialFriends instead
   static const friends = '/home/settings/friends';
+
   /// @deprecated Use socialFriendRequests instead
   static const friendRequests = '/home/settings/friends/requests';
+
   /// @deprecated Use socialFriendsSearch instead
   static const friendsSearch = '/home/settings/friends/search';
+
   /// @deprecated Use socialProfileSettings instead
   static const profileSettings = '/home/settings/friends/profile';
 
   /// @deprecated Use socialGroups instead
   static const groups = '/groups';
+
   /// @deprecated Use socialCreateGroup instead
   static const createGroup = '/groups/new';
+
   /// @deprecated Use socialGroupDetail instead
   static const groupDetail = '/groups/:groupId';
+
   /// @deprecated Use socialGroupMembers instead
   static const groupMembers = '/groups/:groupId/members';
+
+  /// [path] as a new link each time it is followed. The reader keeps its place
+  /// for a link it already has open, so following one again after moving to
+  /// another chapter would otherwise do nothing.
+  static String freshLink(String path) {
+    final to = Uri.parse(path);
+    if (to.path != bibleChapter) return path;
+    return to.replace(queryParameters: {
+      ...to.queryParameters,
+      'tap': '${DateTime.now().microsecondsSinceEpoch}',
+    }).toString();
+  }
 }

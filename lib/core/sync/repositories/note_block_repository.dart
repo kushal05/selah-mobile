@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../database/services/note_block_fts_service.dart';
 import '../../database/sync_database.dart';
+import '../models/field_timestamps.dart';
 import '../models/note_block_model.dart';
 import '../models/oplog_entry.dart';
 import 'base_sync_repository.dart';
@@ -23,6 +24,9 @@ import 'base_sync_repository.dart';
 /// Per spec section 7:
 /// - Never auto-merge rich text blocks
 class NoteBlockRepository extends BaseSyncRepository<NoteBlockModel> {
+  @override
+  bool get trashedAtIsInstruction => true;
+
   final SyncDatabase _db;
   final String _deviceId;
   final NoteBlockFtsService _ftsService;
@@ -60,6 +64,22 @@ class NoteBlockRepository extends BaseSyncRepository<NoteBlockModel> {
     final query = _db.select(_db.noteBlocks)
       ..where((b) => b.noteId.equals(noteId) & b.deleted.equals(0) & b.trashedAt.isNull())
       ..orderBy([(b) => OrderingTerm.asc(b.orderIndex)]);
+
+    return query.watch().map((rows) => rows.map(_toModel).toList());
+  }
+
+  /// Watch every live block of one kind, across all of the user's notes.
+  ///
+  /// Narrow on purpose: the Bible reader needs the tags that notes have put on
+  /// verses, and the only blocks that can carry them are Bible references.
+  /// Filtering in SQL rather than loading every block and discarding most of
+  /// them is what keeps that cheap on a large notebook.
+  Stream<List<NoteBlockModel>> watchBlocksOfType(BlockType blockType) {
+    final query = _db.select(_db.noteBlocks)
+      ..where((b) =>
+          b.blockType.equals(blockType.name) &
+          b.deleted.equals(0) &
+          b.trashedAt.isNull());
 
     return query.watch().map((rows) => rows.map(_toModel).toList());
   }
@@ -436,6 +456,7 @@ class NoteBlockRepository extends BaseSyncRepository<NoteBlockModel> {
       version: row.version,
       deleted: row.deleted,
       createdAt: row.createdAt,
+      fieldUpdatedAt: parseFieldTimestamps(row.fieldUpdatedAt),
       section: row.section,
       trashedAt: row.trashedAt,
     );
@@ -454,6 +475,7 @@ class NoteBlockRepository extends BaseSyncRepository<NoteBlockModel> {
       deleted: Value(model.deleted),
       trashedAt: Value(model.trashedAt),
       createdAt: Value(model.createdAt),
+      fieldUpdatedAt: Value(jsonEncode(model.fieldUpdatedAt)),
       section: Value(model.section),
     );
   }

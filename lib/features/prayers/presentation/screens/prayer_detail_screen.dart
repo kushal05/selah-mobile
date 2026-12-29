@@ -1,24 +1,34 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:collection/collection.dart' show mergeSort;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/domain/enums/prayer_enums.dart';
+import '../../../../core/navigation/routes.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/sync/models/group_model.dart';
 import '../../../../core/sync/models/prayer_collaborator_model.dart';
 import '../../../../core/sync/models/prayer_model.dart';
 import '../../../../core/sync/models/prayer_update_model.dart';
-import '../../../../core/sync/models/shared_prayer_model.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/sync/models/promise_model.dart';
 import '../../../../shared/widgets/dialogs/link_picker_dialog.dart';
 import '../../../../shared/widgets/status_chip.dart';
 import '../../../../shared/widgets/timeline_item.dart';
 import '../../domain/models/prayer_metadata_codec.dart';
+import '../../domain/prayer_permissions.dart';
 import '../widgets/share_prayer_sheet.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
+import '../../../../shared/widgets/undo_snackbar.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../shared/widgets/section_label.dart';
+import '../../../../shared/utils/date_format.dart';
+import '../widgets/add_update_sheet.dart';
 
 const _updatesSeparator = '\n<!-- updates -->\n';
 
@@ -36,6 +46,24 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
   bool _isEditingTitle = false;
   bool _isEditingDescription = false;
   bool _controllersInitialized = false;
+
+  /// Log prayer is off — dimmed, and deaf to taps — while a log is being
+  /// written and for a moment after. The sheet that used to open was modal,
+  /// which happened to stop a second tap; without it a quick double tap
+  /// recorded the prayer twice, and Undo took back only one. The write alone
+  /// is too short a window — it lands in milliseconds, before the second tap of
+  /// a double tap arrives — and, unlike Pray Today's card, this button does not
+  /// stay off once logged, since a prayer can rightly be logged more than once
+  /// a day. Undo ends the pause, so a corrected log can follow at once.
+  bool _logging = false;
+
+  /// Runs only to be asked [Timer.isActive], so its callback just redraws the
+  /// button. A Timer rather than a timestamp: dispose can cancel it, and tests
+  /// can step past it on the fake clock.
+  Timer? _logCooldown;
+  static const _logCooldownDuration = Duration(seconds: 2);
+
+  bool get _logPaused => _logging || (_logCooldown?.isActive ?? false);
 
   late TextEditingController _titleController;
   late TextEditingController _descriptionController;
@@ -92,6 +120,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
 
   @override
   void dispose() {
+    _logCooldown?.cancel();
     _titleController.dispose();
     _descriptionController.dispose();
     super.dispose();
@@ -115,7 +144,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error saving: $e')),
+            SnackBar(content: Text(UserFacingError.message(e, action: 'save your changes'))),
           );
         }
       }
@@ -243,8 +272,8 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
   Widget _buildDescriptionContentUncached(String text, bool canEdit) {
     if (text.isEmpty) {
       return Text(
-        'No description',
-        style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
+        l10n(context).noDescription,
+        style: TextStyle(fontSize: 16, color: context.mutedText),
       );
     }
 
@@ -268,7 +297,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                   Icon(
                     isChecked ? Icons.check_box : Icons.check_box_outline_blank,
                     size: 18,
-                    color: isChecked ? AppTheme.teal : Colors.grey.shade600,
+                    color: isChecked ? context.accentInk(AppTheme.teal) : context.mutedText,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
@@ -277,7 +306,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                       style: TextStyle(
                         fontSize: 16,
                         decoration: isChecked ? TextDecoration.lineThrough : null,
-                        color: isChecked ? Colors.grey.shade500 : null,
+                        color: isChecked ? context.mutedText : null,
                       ),
                     ),
                   ),
@@ -298,9 +327,9 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                   child: Container(
                     width: 5,
                     height: 5,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.black87,
+                      color: context.primaryText,
                     ),
                   ),
                 ),
@@ -364,7 +393,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     return Container(
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(color: Colors.grey.shade200),
+          bottom: BorderSide(color: context.hairline),
         ),
       ),
       padding: const EdgeInsets.only(bottom: 6),
@@ -373,17 +402,17 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
         children: [
           _FormatButton(
             icon: Icons.format_list_bulleted,
-            tooltip: 'Bullet list',
+            tooltip: l10n(context).bulletList,
             onTap: () => _toggleLineFormat(_bulletPrefix),
           ),
           _FormatButton(
             icon: Icons.format_list_numbered,
-            tooltip: 'Numbered list',
+            tooltip: l10n(context).numberedList,
             onTap: _applyNumberedList,
           ),
           _FormatButton(
             icon: Icons.check_box_outline_blank,
-            tooltip: 'Checkbox',
+            tooltip: l10n(context).checkbox,
             onTap: () => _toggleLineFormat(_checkboxUnchecked),
           ),
         ],
@@ -429,7 +458,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
         _descriptionController.text = currentDescription;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error saving: $e')),
+            SnackBar(content: Text(UserFacingError.message(e, action: 'save your changes'))),
           );
         }
       }
@@ -456,13 +485,13 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Update added')),
+          SnackBar(content: Text(l10n(context).updateAdded)),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(UserFacingError.forLoad(e))),
         );
       }
     }
@@ -473,64 +502,52 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   }
 
-  Future<void> _logPrayer({String note = ''}) async {
+  /// Logs the prayer in one tap, with Undo — the same as Pray Today. It used to
+  /// open a sheet asking for a note that no screen ever showed.
+  Future<void> _logPrayer() async {
+    if (_logPaused) return;
+    setState(() => _logging = true);
     try {
       final userId = ref.read(currentUserIdProvider);
       final repo = ref.read(prayerLogRepositoryProvider);
-      await repo.logPrayer(
+      final log = await repo.logPrayer(
         prayerId: widget.prayerId,
         userId: userId,
-        note: note,
         sessionDate: _todaySessionDate(),
       );
-
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Prayer logged'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        _logCooldown = Timer(_logCooldownDuration, () {
+          if (mounted) setState(() {});
+        });
+        final strings = l10n(context);
+        showUndoSnackBar(
+          context,
+          itemLabel: strings.prayer,
+          customMessage: strings.prayerLogged,
+          undoneMessage: strings.prayerLogUndone,
+          undoFailedMessage: strings.couldNotUndoPrayerLog,
+          onUndo: () async {
+            await repo.deleteLog(log.id);
+            _logCooldown?.cancel();
+            if (mounted) setState(() {});
+          },
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to log prayer: $e'),
+            content: Text(UserFacingError.message(e, action: 'log prayer')),
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
-    }
-  }
-
-  Future<void> _showLogPrayerDialog() async {
-    final controller = TextEditingController();
-    final note = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Log Prayer'),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Optional note',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(null),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('Log'),
-          ),
-        ],
-      ),
-    );
-    if (note != null) {
-      await _logPrayer(note: note);
+    } finally {
+      if (mounted) {
+        setState(() => _logging = false);
+      } else {
+        _logging = false;
+      }
     }
   }
 
@@ -540,8 +557,8 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
 
     if (groups.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('You are not a member of any groups'),
+        SnackBar(
+          content: Text(l10n(context).youAreNotAMemberOfAnyGroups),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -549,6 +566,9 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     }
 
     final selected = await showModalBottomSheet<GroupModel>(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -562,10 +582,10 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Row(
                   children: [
-                    const Icon(Icons.group_add, color: AppTheme.brandBlue),
+                    Icon(Icons.group_add, color: context.accentInk(AppTheme.brandBlue)),
                     const SizedBox(width: 12),
                     Text(
-                      'Share to Group',
+                      l10n(context).shareToGroup,
                       style: Theme.of(context)
                           .textTheme
                           .titleMedium
@@ -582,10 +602,10 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                           AppTheme.brandBlue.withValues(alpha: 0.1),
                       child: Text(
                         group.initials,
-                        style: const TextStyle(
-                          fontSize: 14,
+                        style: TextStyle(
+                          fontSize: 16,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.brandBlue,
+                          color: context.accentInk(AppTheme.brandBlue),
                         ),
                       ),
                     ),
@@ -612,7 +632,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Prayer shared to "${selected.name}"'),
+              content: Text(l10n(context).prayerSharedTo(selected.name)),
               behavior: SnackBarBehavior.floating,
             ),
           );
@@ -621,57 +641,13 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Failed to share: $e'),
+              content: Text(UserFacingError.message(e, action: 'share')),
               behavior: SnackBarBehavior.floating,
             ),
           );
         }
       }
     }
-  }
-
-  _PrayerPermissions _computePermissions({
-    required PrayerModel prayer,
-    required String currentUserId,
-    required SharedPrayerModel? sharedPrayer,
-    required List<PrayerCollaboratorModel> collaborators,
-  }) {
-    final isOwner = prayer.userId == currentUserId;
-    if (isOwner) {
-      return const _PrayerPermissions(
-        canEdit: true,
-        canLog: true,
-        canAddUpdates: true,
-        canManageSharing: true,
-      );
-    }
-
-    if (sharedPrayer == null) {
-      return const _PrayerPermissions(
-        canEdit: false,
-        canLog: false,
-        canAddUpdates: false,
-        canManageSharing: false,
-      );
-    }
-
-    PrayerCollaboratorModel? collaborator;
-    for (final c in collaborators) {
-      if (c.collaboratorUserId == currentUserId) {
-        collaborator = c;
-        break;
-      }
-    }
-    final role = collaborator?.role;
-    final canContribute = role == CollaboratorRole.owner ||
-        role == CollaboratorRole.collaborator;
-
-    return _PrayerPermissions(
-      canEdit: sharedPrayer.allowEditing && canContribute,
-      canLog: sharedPrayer.allowLogging,
-      canAddUpdates: sharedPrayer.allowUpdates && canContribute,
-      canManageSharing: false,
-    );
   }
 
   Future<void> _markAsAnswered() async {
@@ -688,14 +664,14 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Prayer marked as answered')),
+          SnackBar(content: Text(l10n(context).prayerMarkedAsAnswered)),
         );
         context.pop();
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(UserFacingError.forLoad(e))),
         );
       }
     }
@@ -711,13 +687,13 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       if (mounted) {
         ref.invalidate(prayerByIdProvider(widget.prayerId));
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Prayer restored to active')),
+          SnackBar(content: Text(l10n(context).prayerRestoredToActive)),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(UserFacingError.forLoad(e))),
         );
       }
     }
@@ -730,14 +706,14 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       await _cancelReminder();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Prayer archived')),
+          SnackBar(content: Text(l10n(context).prayerArchived)),
         );
         context.pop();
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(UserFacingError.forLoad(e))),
         );
       }
     }
@@ -749,15 +725,17 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       await repository.trashPrayer(widget.prayerId);
       await _cancelReminder();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Moved to trash')),
+        showUndoSnackBar(
+          context,
+          itemLabel: 'Prayer',
+          onUndo: () => repository.restorePrayer(widget.prayerId),
         );
         context.pop();
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(UserFacingError.forLoad(e))),
         );
       }
     }
@@ -767,23 +745,37 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     final userId = ref.read(currentUserIdProvider);
     final promiseRepo = ref.read(promiseRepositoryProvider);
     final allPromises = await promiseRepo.getAllPromises(userId);
-    final linkedIds =
-        ref.read(linkedPromiseIdsProvider(widget.prayerId)).valueOrNull ?? [];
+    // The exclusion set for the picker below. On a failed read it came back
+    // empty, so promises already linked reappeared as choices and could be
+    // linked a second time.
+    final linkedAsync = ref.read(linkedPromiseIdsProvider(widget.prayerId));
+    if (linkedAsync.hasError) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(UserFacingError.forLoad(
+          linkedAsync.error,
+          what: l10n(context).navPromises.toLowerCase(),
+        )),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final linkedIds = linkedAsync.valueOrNull ?? [];
 
     if (!mounted) return;
 
-    final selected = await showDialog<List<String>>(
-      context: context,
-      builder: (context) => LinkPickerDialog<PromiseModel>(
-        title: 'Link Promises',
-        items: allPromises,
-        alreadyLinkedIds: linkedIds.toSet(),
-        getId: (p) => p.id,
-        getLabel: (p) => p.reference,
-        getSubtitle: (p) => p.content.length > 80
-            ? '${p.content.substring(0, 80)}...'
-            : p.content,
-      ),
+    final selected = await LinkPicker.show<PromiseModel>(
+      context,
+      title: l10n(context).linkPromises,
+      items: allPromises,
+      alreadyLinkedIds: linkedIds.toSet(),
+      getId: (p) => p.id,
+      getLabel: (p) => p.reference,
+      getSubtitle: (p) => p.content.length > 120
+          ? '${p.content.substring(0, 120)}…'
+          : p.content,
+      onCreateNew: () =>
+          context.push(Routes.promiseNewForPrayer(widget.prayerId)),
     );
 
     if (selected != null && selected.isNotEmpty) {
@@ -807,7 +799,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error linking: $e')),
+            SnackBar(content: Text(UserFacingError.message(e, action: 'link that'))),
           );
         }
       }
@@ -820,19 +812,19 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       await linkRepo.unlinkPromiseFromPrayer(promiseId, widget.prayerId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Promise unlinked')),
+          SnackBar(content: Text(l10n(context).promiseUnlinked)),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error unlinking: $e')),
+          SnackBar(content: Text(UserFacingError.message(e, action: 'unlink that'))),
         );
       }
     }
   }
 
-  Widget _buildLinkedPromisesSection() {
+  Widget _buildLinkedPromisesSection({required bool canEdit}) {
     final linkedAsync = ref.watch(linkedPromiseIdsProvider(widget.prayerId));
 
     return linkedAsync.when(
@@ -842,21 +834,27 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
             Row(
               children: [
-                Icon(Icons.link, size: 20, color: Colors.grey.shade600),
+                // Same leading glyph size as the linked-people row above it;
+                // these were 20 and 16, with one carrying a titleMedium
+                // heading and the other nothing, so two sibling rows read as
+                // two unrelated components.
+                Icon(Icons.link,
+                    size: AppTheme.iconMD,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 8),
-                Text('Linked Promises',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  l10n(context).linkedPromises,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
                 const Spacer(),
-                TextButton.icon(
+                _AddLink(
+                  label: l10n(context).add,
                   onPressed: _showLinkPromiseDialog,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
                 ),
               ],
             ),
@@ -864,20 +862,35 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'No linked promises yet',
+                  l10n(context).noLinkedPromisesYet,
                   style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey.shade500,
+                    fontSize: 14,
+                    color: context.mutedText,
                     fontStyle: FontStyle.italic,
                   ),
                 ),
               )
             else
-              ...promiseIds.map((promiseId) => _LinkedPromiseTile(
-                    promiseId: promiseId,
-                    onRemove: () => _unlinkPromise(promiseId),
-                    onTap: () => context.push('/promises/$promiseId'),
-                  )),
+              // Chips, like the linked-people row directly above. These were
+              // full ListTiles, so two sibling relationships on the same
+              // screen were presented as two different kinds of object.
+              Padding(
+                padding: const EdgeInsets.only(left: 24, top: 6),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: promiseIds
+                      .map((promiseId) => _LinkedPromiseChip(
+                            promiseId: promiseId,
+                            onRemove: canEdit
+                                ? () => _unlinkPromise(promiseId)
+                                : null,
+                            onTap: () =>
+                                context.push('/promises/$promiseId'),
+                          ))
+                      .toList(),
+                ),
+              ),
           ],
         );
       },
@@ -888,19 +901,19 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Move to Trash?'),
-        content: const Text('Are you sure you want to move this prayer to trash?'),
+        title: Text(l10n(context).moveToTrash2),
+        content: Text(l10n(context).areYouSureYouWantToMoveThisPrayerToTrash),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(l10n(context).actionCancel),
           ),
           TextButton(
             onPressed: () {
               Navigator.pop(context);
               _deletePrayer();
             },
-            child: const Text('Move to Trash', style: TextStyle(color: Colors.red)),
+            child: Text(l10n(context).moveToTrash, style: TextStyle(color: context.dangerText)),
           ),
         ],
       ),
@@ -908,11 +921,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
   }
 
   String _formatDate(DateTime date) {
-    final months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    return '${months[date.month - 1]} ${date.day}, ${date.year}';
+    return formatMediumDate(date);
   }
 
   @override
@@ -939,11 +948,11 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
               Icon(Icons.error_outline,
                   size: 48, color: Theme.of(context).colorScheme.error),
               const SizedBox(height: 16),
-              Text('Error loading prayer: $error'),
+              Text(UserFacingError.forLoad(error)),
               const SizedBox(height: 16),
               ElevatedButton(
                 onPressed: () => ref.invalidate(prayerByIdProvider(widget.prayerId)),
-                child: const Text('Retry'),
+                child: Text(l10n(context).retry),
               ),
             ],
           ),
@@ -956,7 +965,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
               backgroundColor: Theme.of(context).scaffoldBackgroundColor,
               elevation: 0,
             ),
-            body: const Center(child: Text('Prayer not found')),
+            body: Center(child: Text(l10n(context).prayerNotFound)),
           );
         }
 
@@ -972,7 +981,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     final collaborators =
         ref.watch(prayerCollaboratorsProvider(widget.prayerId)).valueOrNull ??
             const <PrayerCollaboratorModel>[];
-    final permissions = _computePermissions(
+    final permissions = computePrayerPermissions(
       prayer: prayer,
       currentUserId: currentUserId,
       sharedPrayer: sharedPrayer,
@@ -998,17 +1007,24 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     // Also show legacy updates embedded in content (for pre-migration data)
     final legacyUpdates = _parseLegacyUpdates(prayer.content);
 
+    // How often it has been prayed: one entry, rewritten in place on every log
+    // ("Prayed 15 times" becomes "Prayed 16 times") rather than one per log.
+    final logSummary =
+        ref.watch(prayerLogSummaryProvider(widget.prayerId)).valueOrNull;
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
+          tooltip: l10n(context).actionBack,
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
           if (permissions.canManageSharing)
             IconButton(
+              tooltip: l10n(context).sharePrayer,
               icon: const Icon(Icons.share_outlined),
               onPressed: () => SharePrayerSheet.show(
                 context,
@@ -1018,6 +1034,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
             ),
           if (permissions.canManageSharing)
             IconButton(
+              tooltip: l10n(context).deletePrayer,
               icon: const Icon(Icons.delete_outline),
               onPressed: () => _showDeleteConfirmation(context),
             ),
@@ -1041,11 +1058,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                               fontSize: 28,
                               fontWeight: FontWeight.bold,
                             ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.zero,
-                              isDense: true,
-                            ),
+                            decoration: AppTheme.inlineInput(),
                             onSubmitted: (_) => _saveTitle(),
                           )
                         : Text(
@@ -1060,6 +1073,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                     const SizedBox(width: 8),
                     if (_isEditingTitle)
                       IconButton(
+                        tooltip: l10n(context).saveTitle,
                         icon: const Icon(Icons.check),
                         onPressed: _saveTitle,
                         iconSize: 22,
@@ -1068,50 +1082,75 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                       )
                     else
                       IconButton(
+                        tooltip: l10n(context).editTitle,
                         icon: Icon(Icons.edit_outlined,
-                            size: 18, color: Colors.grey.shade400),
+                            size: 18, color: context.hintText),
                         onPressed: () => setState(() => _isEditingTitle = true),
                         visualDensity: VisualDensity.compact,
                       ),
                   ],
                 ],
               ),
-              const SizedBox(height: 6),
-              StatusChip(label: prayer.status.displayName),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
+              // One meta line instead of a stacked chip and a labelled
+              // section: status and cadence are two facts about the same
+              // prayer and belong on one row.
               Row(
                 children: [
-                  Text(
-                    'Description',
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: Colors.grey.shade600,
-                          fontWeight: FontWeight.w600,
+                  StatusChip(label: prayer.status.displayName),
+                  const SizedBox(width: 8),
+                  if (permissions.canEdit)
+                    Semantics(
+                      button: true,
+                      child: InkWell(
+                        onTap: () => _showFrequencyPicker(prayer),
+                        borderRadius: BorderRadius.circular(AppTheme.radiusLG),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(prayer.frequency.displayName,
+                                  style: TextStyle(
+                                      fontSize: 13, color: context.mutedText)),
+                              const SizedBox(width: 2),
+                              Icon(Icons.arrow_drop_down,
+                                  size: 18, color: context.mutedText),
+                            ],
+                          ),
                         ),
-                  ),
+                      ),
+                    )
+                  else
+                    Text(prayer.frequency.displayName,
+                        style:
+                            TextStyle(fontSize: 13, color: context.mutedText)),
                   const Spacer(),
                   if (permissions.canEdit)
                     if (_isEditingDescription)
                       TextButton.icon(
                         onPressed: _saveDescription,
                         icon: const Icon(Icons.check, size: 16),
-                        label: const Text('Save'),
+                        label: Text(l10n(context).actionSave),
                         style: TextButton.styleFrom(
-                          foregroundColor: AppTheme.teal,
+                          foregroundColor: context.accentInk(AppTheme.teal),
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
                       )
                     else
                       IconButton(
+                        tooltip: l10n(context).editDescription,
                         icon: Icon(Icons.edit_outlined,
-                            size: 16, color: Colors.grey.shade400),
+                            size: 16, color: context.hintText),
                         onPressed: () =>
                             setState(() => _isEditingDescription = true),
                         visualDensity: VisualDensity.compact,
                       ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 12),
               if (_isEditingDescription) ...[
                 _buildFormattingToolbar(),
                 TextField(
@@ -1120,140 +1159,100 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                   textCapitalization: TextCapitalization.sentences,
                   maxLines: null,
                   style: const TextStyle(fontSize: 16),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                    isDense: true,
-                    hintText: 'Write a description…',
-                    hintStyle:
-                        TextStyle(color: Colors.grey.shade400, fontSize: 16),
-                  ),
+                  decoration: AppTheme.inlineInput(hint: l10n(context).writeADescription),
                 ),
               ] else
                 _buildDescriptionContent(
                     _descriptionController.text, permissions.canEdit),
-              const SizedBox(height: 16),
-              _buildInfoRow(
-                context,
-                Icons.calendar_today,
-                'Created ${_formatDate(DateTime.fromMillisecondsSinceEpoch(prayer.createdAt))}',
-              ),
-              const SizedBox(height: 8),
-              _buildFrequencyRow(context, prayer, permissions.canEdit),
-              ..._buildLinkedPeopleSection(prayer.category, permissions.canEdit),
-              _buildLinkedPromisesSection(),
               const SizedBox(height: 24),
-              Text(
-                'Updates',
-                style: Theme.of(context).textTheme.titleMedium,
+
+              // Details were a flat run of rows and headings at the same
+              // visual weight as the prayer itself, so nothing said where one
+              // thing ended and the next began. Grouped into two labelled
+              // cards: what this prayer *is*, then what has happened to it.
+              _DetailSection(
+                title: l10n(context).details,
+                children: [
+                  _buildInfoRow(
+                    context,
+                    Icons.calendar_today,
+                    'Created ${_formatDate(DateTime.fromMillisecondsSinceEpoch(prayer.createdAt))}',
+                  ),
+                  ..._buildLinkedPeopleSection(
+                      prayer.category, permissions.canEdit),
+                  _buildLinkedPromisesSection(
+                      canEdit: permissions.canEdit),
+                ],
               ),
-              const SizedBox(height: 16),
-              // Show structured updates (newest first — already sorted by provider)
-              ...structuredUpdates.map((update) {
-                return TimelineItem(
-                  text: update.content,
-                  author: authorName(update.userId),
-                  time: _formatDate(
-                      DateTime.fromMillisecondsSinceEpoch(update.createdAt)),
-                );
-              }),
-              // Show legacy updates (pre-migration data embedded in content)
-              ...legacyUpdates.reversed.map((update) {
-                final text = update['text'] as String? ?? '';
-                final timestamp = update['timestamp'] as int? ?? 0;
-                final time = timestamp > 0
-                    ? _formatDate(
-                        DateTime.fromMillisecondsSinceEpoch(timestamp))
-                    : '';
-                return TimelineItem(text: text, time: time);
-              }),
+              const SizedBox(height: 20),
+              SectionLabel(l10n(context).actions),
+              const SizedBox(height: 12),
+              // Four stacked full-width buttons used a whole screen of height
+              // for four taps. Two equal columns instead — a plain Wrap sized
+              // each chip to its label, so "Log Prayer" and "Archive" came
+              // out different widths and the block looked accidental.
+              _ActionGrid(
+                children: [
+                  _PrayerAction(
+                    icon: Icons.check_rounded,
+                    label: l10n(context).logPrayer,
+                    accent: AppTheme.brandBlue,
+                    onPressed: permissions.canLog && !_logPaused ? _logPrayer : null,
+                  ),
+                  if (permissions.canManageSharing)
+                    _PrayerAction(
+                      icon: Icons.group_add_outlined,
+                      label: l10n(context).shareToGroup,
+                      accent: AppTheme.teal,
+                      onPressed: () => _showShareToGroupSheet(context),
+                    ),
+                  if (prayer.status == PrayerStatus.active &&
+                      permissions.canEdit) ...[
+                    _PrayerAction(
+                      icon: Icons.check_circle_outline_rounded,
+                      label: l10n(context).answered,
+                      accent: AppTheme.emerald,
+                      onPressed: _markAsAnswered,
+                    ),
+                    _PrayerAction(
+                      icon: Icons.archive_outlined,
+                      label: l10n(context).archive,
+                      accent: AppTheme.mutedGrey,
+                      onPressed: _archivePrayer,
+                    ),
+                  ],
+                  if (prayer.status == PrayerStatus.archived &&
+                      permissions.canEdit)
+                    _PrayerAction(
+                      icon: Icons.unarchive_outlined,
+                      label: l10n(context).restoreToActive,
+                      accent: AppTheme.brandBlue,
+                      onPressed: _restorePrayer,
+                    ),
+                  if (prayer.status == PrayerStatus.answered &&
+                      permissions.canEdit)
+                    _PrayerAction(
+                      icon: Icons.refresh_rounded,
+                      label: l10n(context).reopenPrayer,
+                      accent: AppTheme.brandPurple,
+                      onPressed: _restorePrayer,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              SectionLabel(l10n(context).activity),
+              const SizedBox(height: 12),
+              ..._activityEntries(
+                structuredUpdates: structuredUpdates,
+                legacyUpdates: legacyUpdates,
+                logSummary: logSummary,
+                authorName: authorName,
+              ),
               TimelineItem(
-                text: 'Prayer created',
+                text: l10n(context).prayerCreated,
                 time: _formatDate(
                     DateTime.fromMillisecondsSinceEpoch(prayer.createdAt)),
               ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: permissions.canLog ? _showLogPrayerDialog : null,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Log Prayer'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Theme.of(context).primaryColor,
-                    side: BorderSide(color: Theme.of(context).primaryColor),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (permissions.canManageSharing)
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showShareToGroupSheet(context),
-                    icon: const Icon(Icons.group_add_outlined),
-                    label: const Text('Share to Group'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.brandBlue,
-                      side: const BorderSide(color: AppTheme.brandBlue),
-                    ),
-                  ),
-                ),
-              if (permissions.canManageSharing) const SizedBox(height: 12),
-              if (prayer.status == PrayerStatus.active && permissions.canEdit)
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _markAsAnswered,
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('Answered'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.teal,
-                          side: const BorderSide(color: AppTheme.teal),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _archivePrayer,
-                        icon: const Icon(Icons.archive_outlined),
-                        label: const Text('Archive'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.mutedGrey,
-                          side: const BorderSide(color: AppTheme.mutedGrey),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              if (prayer.status == PrayerStatus.archived && permissions.canEdit)
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _restorePrayer,
-                    icon: const Icon(Icons.unarchive_outlined),
-                    label: const Text('Restore to Active'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.brandPurple,
-                      side: const BorderSide(color: AppTheme.brandPurple),
-                    ),
-                  ),
-                ),
-              if (prayer.status == PrayerStatus.answered && permissions.canEdit)
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _restorePrayer,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Reopen Prayer'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.brandPurple,
-                      side: const BorderSide(color: AppTheme.brandPurple),
-                    ),
-                  ),
-                ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -1263,7 +1262,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                           context, collaborators)
                       : null,
                   icon: const Icon(Icons.add),
-                  label: const Text('Add Update'),
+                  label: Text(l10n(context).addUpdate),
                 ),
               ),
             ],
@@ -1295,7 +1294,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error updating people: $e')),
+          SnackBar(content: Text(UserFacingError.message(e, action: 'update the linked people'))),
         );
       }
     }
@@ -1318,7 +1317,9 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.people, size: 16, color: Colors.grey.shade600),
+          Icon(Icons.people,
+              size: AppTheme.iconMD,
+              color: Theme.of(context).colorScheme.onSurfaceVariant),
           const SizedBox(width: 8),
           Expanded(
             child: Wrap(
@@ -1333,7 +1334,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                     label: Text(
                       name,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 14,
                         color: theme.colorScheme.primary,
                       ),
                     ),
@@ -1353,42 +1354,48 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                     visualDensity: VisualDensity.compact,
                   );
                 }),
-                if (canEdit)
-                  ActionChip(
-                    avatar: Icon(Icons.person_add,
-                        size: 16, color: theme.colorScheme.primary),
-                    label: Text('Add',
-                        style: TextStyle(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w500)),
-                    backgroundColor:
-                        theme.colorScheme.primary.withValues(alpha: 0.08),
-                    side: BorderSide(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.3)),
-                    onPressed: () => _showAddPersonSheet(peopleIds),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                  ),
               ],
             ),
           ),
+          if (canEdit)
+            _AddLink(
+              label: l10n(context).add,
+              onPressed: () => _showAddPersonSheet(peopleIds),
+            ),
         ],
       ),
     ];
   }
 
   void _showAddPersonSheet(List<String> currentIds) {
-    final allPeople = ref.read(peopleStreamProvider).valueOrNull ?? [];
+    // Without this, a failed read produced an empty `available` list and the
+    // branch below told the user there is nobody left to add — a claim about
+    // their data drawn from a query that never returned.
+    final peopleAsync = ref.read(peopleStreamProvider);
+    if (peopleAsync.hasError) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(UserFacingError.forLoad(
+          peopleAsync.error,
+          what: l10n(context).people.toLowerCase(),
+        )),
+        behavior: SnackBarBehavior.floating,
+      ));
+      return;
+    }
+    final allPeople = peopleAsync.valueOrNull ?? [];
     final available = allPeople.where((p) => !currentIds.contains(p.id)).toList();
 
     if (available.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No more people to add')),
+        SnackBar(content: Text(l10n(context).noMorePeopleToAdd)),
       );
       return;
     }
 
     showModalBottomSheet(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -1401,7 +1408,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'Link a Person',
+                  l10n(context).linkAPerson,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -1422,32 +1429,12 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
     );
   }
 
-  Widget _buildFrequencyRow(
-      BuildContext context, PrayerModel prayer, bool canEdit) {
-    return GestureDetector(
-      onTap: canEdit ? () => _showFrequencyPicker(prayer) : null,
-      child: Row(
-        children: [
-          Icon(Icons.repeat, size: 16, color: Colors.grey.shade600),
-          const SizedBox(width: 8),
-          Text(
-            prayer.frequency.displayName,
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.grey.shade600,
-            ),
-          ),
-          if (canEdit) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.edit, size: 14, color: Colors.grey.shade400),
-          ],
-        ],
-      ),
-    );
-  }
 
   Future<void> _showFrequencyPicker(PrayerModel prayer) async {
     final selected = await showModalBottomSheet<PrayerFrequency>(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -1460,7 +1447,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'Prayer Frequency',
+                  l10n(context).prayerFrequency,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -1470,8 +1457,8 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
                           ? Icons.radio_button_checked
                           : Icons.radio_button_unchecked,
                       color: freq == prayer.frequency
-                          ? AppTheme.brandPurple
-                          : Colors.grey.shade400,
+                          ? context.accentInk(AppTheme.brandPurple)
+                          : context.hintText,
                     ),
                     title: Text(freq.displayName),
                     onTap: () => Navigator.pop(context, freq),
@@ -1496,7 +1483,7 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error updating frequency: $e')),
+            SnackBar(content: Text(UserFacingError.message(e, action: 'update how often you pray this'))),
           );
         }
       }
@@ -1506,197 +1493,83 @@ class _PrayerDetailScreenState extends ConsumerState<PrayerDetailScreen> {
   Widget _buildInfoRow(BuildContext context, IconData icon, String text) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: Colors.grey.shade600),
+        Icon(icon, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
         const SizedBox(width: 8),
         Text(
           text,
           style: TextStyle(
-            fontSize: 14,
-            color: Colors.grey.shade600,
+            fontSize: 16,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ],
     );
   }
 
-  void _showAddUpdateBottomSheet(
+  /// The Activity timeline above "Prayer created": updates and the prayed
+  /// count, newest first. The count's place is its last-logged time, so it
+  /// rises to the top whenever the prayer is prayed.
+  List<Widget> _activityEntries({
+    required List<PrayerUpdateModel> structuredUpdates,
+    required List<Map<String, dynamic>> legacyUpdates,
+    required ({int count, int? lastLoggedAt})? logSummary,
+    required String Function(String userId) authorName,
+  }) {
+    final entries = <(int, Widget)>[
+      for (final update in structuredUpdates)
+        (
+          update.createdAt,
+          TimelineItem(
+            text: update.content,
+            author: authorName(update.userId),
+            time: _formatDate(
+                DateTime.fromMillisecondsSinceEpoch(update.createdAt)),
+          ),
+        ),
+      // Updates from before they had their own table, stored oldest first.
+      // Reversed, so any without a timestamp — which tie at 0 and keep their
+      // order through the stable sort below — still read newest first, as
+      // they did before the timeline was sorted.
+      for (final update in legacyUpdates.reversed)
+        (
+          update['timestamp'] as int? ?? 0,
+          TimelineItem(
+            text: update['text'] as String? ?? '',
+            time: (update['timestamp'] as int? ?? 0) > 0
+                ? _formatDate(DateTime.fromMillisecondsSinceEpoch(
+                    update['timestamp'] as int))
+                : '',
+          ),
+        ),
+      if (logSummary != null &&
+          logSummary.count > 0 &&
+          logSummary.lastLoggedAt != null)
+        (
+          logSummary.lastLoggedAt!,
+          TimelineItem(
+            text: l10n(context).prayedNTimes(logSummary.count),
+            time: formatDateAndTime(
+                DateTime.fromMillisecondsSinceEpoch(logSummary.lastLoggedAt!)),
+          ),
+        ),
+    ];
+    // Stable, so equal times keep the order given above.
+    mergeSort(entries, compare: (a, b) => b.$1.compareTo(a.$1));
+    return [for (final e in entries) e.$2];
+  }
+
+  Future<void> _showAddUpdateBottomSheet(
     BuildContext context,
     List<PrayerCollaboratorModel> collaborators,
-  ) {
-    final textController = TextEditingController();
-
-    void insertMention(String username, StateSetter setSheetState) {
-      final text = textController.text;
-      final selection = textController.selection;
-      final offset = selection.isValid ? selection.baseOffset : text.length;
-      final before = text.substring(0, offset);
-      final after = text.substring(offset);
-      final mention = '@$username ';
-      textController.text = '$before$mention$after';
-      textController.selection =
-          TextSelection.collapsed(offset: offset + mention.length);
-    }
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
-          ),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.5,
-            child: StatefulBuilder(
-              builder: (context, setSheetState) {
-                return Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Add Update',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: TextField(
-                          controller: textController,
-                          maxLines: null,
-                          expands: true,
-                          textCapitalization: TextCapitalization.sentences,
-                          textAlignVertical: TextAlignVertical.top,
-                          decoration: InputDecoration(
-                            hintText: 'Write your update here...',
-                            hintStyle: const TextStyle(
-                                color: Color.fromARGB(255, 189, 189, 189)),
-                            filled: true,
-                            fillColor:
-                                const Color.fromARGB(255, 251, 250, 250),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                            contentPadding: const EdgeInsets.all(16),
-                          ),
-                        ),
-                      ),
-                      // @ mention button row (only if collaborators exist)
-                      if (collaborators.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          height: 32,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            children: [
-                              Icon(Icons.alternate_email,
-                                  size: 18, color: Colors.grey.shade500),
-                              const SizedBox(width: 8),
-                              ...collaborators.map((c) => Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: ActionChip(
-                                      label: Text(
-                                        '@${c.collaboratorUsername}',
-                                        style: const TextStyle(fontSize: 12),
-                                      ),
-                                      onPressed: () => insertMention(
-                                          c.collaboratorUsername,
-                                          setSheetState),
-                                      visualDensity: VisualDensity.compact,
-                                      backgroundColor: AppTheme.brandPurple
-                                          .withValues(alpha: 0.08),
-                                      side: BorderSide.none,
-                                    ),
-                                  )),
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => Navigator.of(context).pop(),
-                              icon: const Icon(Icons.close),
-                              label: const Text('Cancel'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppTheme.mutedGrey,
-                                side: const BorderSide(
-                                    color: AppTheme.mutedGrey),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                final updateText =
-                                    textController.text.trim();
-                                if (updateText.isNotEmpty) {
-                                  _addUpdate(updateText);
-                                  Navigator.of(context).pop();
-                                }
-                              },
-                              icon: const Icon(Icons.add),
-                              label: const Text('Add'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor:
-                                    Theme.of(context).primaryColor,
-                                side: BorderSide(
-                                    color: Theme.of(context).primaryColor),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
+  ) async {
+    final prayer = ref.read(prayerByIdProvider(widget.prayerId)).valueOrNull;
+    final text = await showAddUpdateSheet(
+      context,
+      prayerTitle: prayer?.title ?? '',
+      collaborators: collaborators,
     );
+    if (text != null) await _addUpdate(text);
   }
-}
-
-class _PrayerPermissions {
-  final bool canEdit;
-  final bool canLog;
-  final bool canAddUpdates;
-  final bool canManageSharing;
-
-  const _PrayerPermissions({
-    required this.canEdit,
-    required this.canLog,
-    required this.canAddUpdates,
-    required this.canManageSharing,
-  });
 }
 
 /// A small icon button used in the description formatting toolbar.
@@ -1720,7 +1593,7 @@ class _FormatButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          child: Icon(icon, size: 20, color: Colors.grey.shade700),
+          child: Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
       ),
     );
@@ -1728,12 +1601,144 @@ class _FormatButton extends StatelessWidget {
 }
 
 /// A single linked promise tile that resolves the promise reference reactively.
-class _LinkedPromiseTile extends ConsumerWidget {
+
+
+/// A labelled group of related detail rows.
+///
+/// The detail screen ran metadata, linked people, linked promises and the
+/// update history together as one column of rows, all at body weight. The
+/// card gives the group an edge, and the label says what the group is.
+class _DetailSection extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+
+  const _DetailSection({required this.title, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionLabel(title),
+        const SizedBox(height: 10),
+        // No card around this. Details are reference — a filled, bordered
+        // panel gave them more weight than the prayer's own title and words,
+        // which are what the screen is about. The label alone is enough to
+        // group them.
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      ],
+    );
+  }
+}
+
+
+
+/// The one "Add" control used by every linked-items row on this screen.
+///
+/// These were previously a TextButton.icon in one row and an ActionChip in
+/// the next — same job, two shapes, two icon sizes. One component means the
+/// rows read as siblings.
+class _AddLink extends StatelessWidget {
+  final String label;
+  final VoidCallback onPressed;
+
+  const _AddLink({required this.label, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: const Icon(Icons.add_rounded, size: AppTheme.iconMD),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacing8),
+        minimumSize: const Size(0, 36),
+      ),
+    );
+  }
+}
+
+
+/// One action on the prayer, sized to its label rather than to the screen.
+///
+/// Tinted rather than outlined so the set reads as a group of related
+/// choices, with the accent carrying the meaning — answered is green,
+/// archive is grey — instead of four identically-outlined bars.
+class _PrayerAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback? onPressed;
+
+  const _PrayerAction({
+    required this.icon,
+    required this.label,
+    required this.accent,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final enabled = onPressed != null;
+    final glyph = enabled
+        ? AppTheme.semanticFor(accent, brightness)
+        : context.hintText;
+    final ink = enabled
+        ? AppTheme.inkOnTintFor(accent, brightness)
+        : context.hintText;
+
+    return Material(
+      color: enabled
+          ? glyph.withValues(alpha: AppTheme.alphaLight)
+          : context.subtleFill,
+      borderRadius: AppTheme.borderRadius2XL,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: AppTheme.borderRadius2XL,
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacing12),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: AppTheme.iconMD, color: glyph),
+              const SizedBox(width: AppTheme.spacing8),
+              // Flexible so a long label ellipsises inside its column rather
+              // than forcing the row wider than its half.
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// A linked promise, shaped like the person chips beside it.
+class _LinkedPromiseChip extends ConsumerWidget {
   final String promiseId;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
   final VoidCallback onTap;
 
-  const _LinkedPromiseTile({
+  const _LinkedPromiseChip({
     required this.promiseId,
     required this.onRemove,
     required this.onTap,
@@ -1741,41 +1746,66 @@ class _LinkedPromiseTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final promiseAsync = ref.watch(promiseByIdProvider(promiseId));
+    final theme = Theme.of(context);
+    final promise = ref.watch(promiseByIdProvider(promiseId)).valueOrNull;
+    final label = promise?.reference ?? '…';
 
-    return promiseAsync.when(
-      loading: () => const ListTileSkeleton(hasLeading: false),
-      error: (_, _) => const SizedBox.shrink(),
-      data: (promise) {
-        if (promise == null || promise.isDeleted) return const SizedBox.shrink();
-        return ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.bookmark,
-              size: 20, color: AppTheme.coral),
-          title: Text(
-            promise.reference,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: promise.content.isNotEmpty
-              ? Text(
-                  promise.content,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey.shade600,
-                  ),
-                )
-              : null,
-          trailing: IconButton(
-            icon: Icon(Icons.close, size: 18, color: Colors.grey.shade400),
-            onPressed: onRemove,
-            visualDensity: VisualDensity.compact,
-          ),
-          onTap: onTap,
-        );
+    return InputChip(
+      avatar: Icon(Icons.bookmark_outline_rounded,
+          size: 16, color: theme.colorScheme.primary),
+      label: Text(
+        label,
+        style: TextStyle(fontSize: 14, color: theme.colorScheme.primary),
+      ),
+      backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.08),
+      side: BorderSide(
+          color: theme.colorScheme.primary.withValues(alpha: 0.3)),
+      onPressed: onTap,
+      onDeleted: onRemove,
+      deleteIcon: const Icon(Icons.close, size: 16),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+
+/// Lays its children out in two equal columns.
+///
+/// [Wrap] sizes each child to its content, which leaves ragged right edges
+/// and rows of different heights. These are peers — a fixed half-width each
+/// makes the set read as one block of choices, and an odd last item spans
+/// the full width rather than sitting alone at half.
+class _ActionGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _ActionGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = AppTheme.spacing10;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final half = (constraints.maxWidth - gap) / 2;
+        final rows = <Widget>[];
+        for (var i = 0; i < children.length; i += 2) {
+          final isLast = i + 1 >= children.length;
+          rows.add(Padding(
+            padding: EdgeInsets.only(bottom: i + 2 < children.length ? gap : 0),
+            child: Row(
+              children: [
+                SizedBox(
+                    width: isLast ? constraints.maxWidth : half,
+                    child: children[i]),
+                if (!isLast) ...[
+                  const SizedBox(width: gap),
+                  SizedBox(width: half, child: children[i + 1]),
+                ],
+              ],
+            ),
+          ));
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
       },
     );
   }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +13,9 @@ import '../../providers/note_editor_provider.dart';
 import 'bible_reference_block_widget.dart';
 import 'bible_reference_picker.dart';
 import 'formatted_text_controller.dart';
+import '../../../../../core/theme/app_theme.dart';
+import '../../../../../l10n/l10n.dart';
+import '../../../../../core/theme/theme_colors.dart';
 
 /// Base widget for rendering editor blocks
 /// Each block type extends this with specific styling
@@ -191,7 +193,9 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
 
     if (widget.isMultiSelectActive) {
       // In multi-select mode, intercept all taps to toggle selection
-      content = GestureDetector(
+      content = Semantics(
+        button: true,
+        child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           ref
@@ -199,6 +203,7 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
               .toggleBlockSelection(widget.block.id);
         },
         child: AbsorbPointer(child: content),
+      ),
       );
     } else {
       // Use Listener to detect long-press without losing gesture arena to TextField
@@ -225,11 +230,11 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
   Widget _buildBlockContent() {
     switch (widget.block.type) {
       case BlockType.heading1:
-        return _buildHeading(28, FontWeight.bold);
+        return _buildHeading(AppTheme.noteHeading1);
       case BlockType.heading2:
-        return _buildHeading(24, FontWeight.bold);
+        return _buildHeading(AppTheme.noteHeading2);
       case BlockType.heading3:
-        return _buildHeading(20, FontWeight.bold);
+        return _buildHeading(AppTheme.noteHeading3);
       case BlockType.bulletList:
         return _buildListItem(bullet: true);
       case BlockType.numberedList:
@@ -249,15 +254,9 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
     );
   }
 
-  Widget _buildHeading(double fontSize, FontWeight fontWeight) {
-    return _buildTextField(
-      style: TextStyle(
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        height: 1.3,
-      ),
-    );
-  }
+  /// Headings come from the shared note scale so the editor and the
+  /// read-only view render the same document identically.
+  Widget _buildHeading(TextStyle style) => _buildTextField(style: style);
 
   Widget _buildListItem({bool bullet = false, bool numbered = false}) {
     final indentLevel = widget.block.indentLevel;
@@ -287,7 +286,7 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
               style: TextStyle(
                 fontSize: 16,
                 height: 1.4,
-                color: Colors.grey.shade600,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -317,30 +316,45 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Checkbox aligned with first line of text
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: Checkbox(
-                value: isChecked,
-                onChanged: (value) {
-                  ref.read(noteEditorProvider(widget.noteId).notifier).toggleCheckbox(widget.block.id);
-                },
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
+          // Checkbox aligned with first line of text.
+          //
+          // shrinkWrap removes Material's default 48pt tap padding, leaving
+          // the hit area at the 20pt visual. The padding below absorbs the
+          // 8pt gap that used to be a separate SizedBox, so the tap area is
+          // 28x22 instead of 20x20 with nothing moving on screen.
+          //
+          // It is not the 44pt minimum, and cannot be here: contentPadding is
+          // zero on the text field, so a single-line checklist row is only
+          // ~22pt tall. Reaching 44 means making every checklist row twice as
+          // tall, which is a design decision rather than a defect fix.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref
+                .read(noteEditorProvider(widget.noteId).notifier)
+                .toggleCheckbox(widget.block.id),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 2, 8, 0),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: Checkbox(
+                  value: isChecked,
+                  onChanged: (value) {
+                    ref.read(noteEditorProvider(widget.noteId).notifier).toggleCheckbox(widget.block.id);
+                  },
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
           Expanded(
             child: _buildTextField(
               style: TextStyle(
                 fontSize: 16,
                 height: 1.4,
                 decoration: isChecked ? TextDecoration.lineThrough : null,
-                color: isChecked ? Colors.grey : null,
+                color: isChecked ? context.mutedText : null,
               ),
             ),
           ),
@@ -351,13 +365,8 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
 
   Widget _buildBibleReference() {
     // Parse the BibleReference from the block's content JSON
-    BibleReference reference;
-    try {
-      final contentMap = jsonDecode(widget.block.content) as Map<String, dynamic>;
-      reference = BibleReference.fromJson(contentMap);
-    } catch (_) {
-      reference = BibleReference.empty();
-    }
+    final reference = BibleReference.tryParseContent(widget.block.content) ??
+        BibleReference.empty();
 
     // Dynamic verse resolution from the local Bible SQLite database.
     // Legacy blocks with inline text render as-is. New blocks (empty text
@@ -371,6 +380,12 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
     return BibleReferenceBlockWidget(
       reference: resolved,
       availableTranslations: ref.watch(bibleTranslationsProvider),
+      onTagsChanged: (tagIds) => ref
+          .read(noteEditorProvider(widget.noteId).notifier)
+          .updateBibleReferenceTags(
+            blockId: widget.block.id,
+            tagIds: tagIds,
+          ),
       onEdit: () async {
         final ref_ = reference.reference;
         final existingBook =
@@ -404,6 +419,20 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
         ref.read(noteEditorProvider(widget.noteId).notifier)
             .deleteBlock(widget.block.id);
       },
+      // The same verses in another translation. The widget had the menu item
+      // and its picker, and was handed the translations, but nothing ever
+      // passed this, so the item never appeared.
+      onChangeVersion: (version) {
+        final ref_ = reference.reference;
+        ref.read(noteEditorProvider(widget.noteId).notifier)
+            .updateBibleReferenceBlock(
+          blockId: widget.block.id,
+          book: ref_.book,
+          chapter: ref_.chapter,
+          verses: ref_.verses,
+          version: version,
+        );
+      },
     );
   }
 
@@ -417,7 +446,7 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
 
     // Apply theme color to style if not already set
     final effectiveStyle = style.copyWith(
-      color: style.color ?? theme.textTheme.bodyLarge?.color ?? Colors.black,
+      color: style.color ?? theme.textTheme.bodyLarge?.color ?? theme.colorScheme.onSurface,
     );
 
     return TextField(
@@ -435,7 +464,7 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
         isDense: true,
         isCollapsed: true,
         hintText: _getHintText(),
-        hintStyle: effectiveStyle.copyWith(color: Colors.grey.shade400),
+        hintStyle: effectiveStyle.copyWith(color: context.hintText),
       ),
       maxLines: null,
       keyboardType: TextInputType.multiline,
@@ -454,7 +483,7 @@ class _EditorBlockWidgetState extends ConsumerState<EditorBlockWidget> {
       final state = ref.read(noteEditorProvider(widget.noteId));
       // Only show if there's just one block (the empty first block)
       if (state.document.blocks.length == 1) {
-        return 'Start writing...';
+        return l10n(context).startWriting;
       }
     }
     return '';

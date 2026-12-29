@@ -4,6 +4,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../domain/models/note_template.dart';
 import '../providers/database_provider.dart';
+import '../../../../core/navigation/routes.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../core/theme/theme_colors.dart';
 
 /// Bottom-sheet picker for selecting a [NoteTemplate]. On selection, creates
 /// a seeded note via the notes repository and navigates to its detail page.
@@ -25,7 +29,8 @@ class NoteTemplatePickerSheet extends ConsumerWidget {
             width: 36,
             height: 4,
             decoration: BoxDecoration(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
+              // The drag handle is an affordance, not text.
+              color: context.decorativeInk,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -34,7 +39,7 @@ class NoteTemplatePickerSheet extends ConsumerWidget {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'Start with a template',
+                l10n(context).startWithATemplate,
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
@@ -51,8 +56,8 @@ class NoteTemplatePickerSheet extends ConsumerWidget {
                 final template = builtInNoteTemplates[i];
                 return ListTile(
                   leading: Icon(template.icon),
-                  title: Text(template.name),
-                  subtitle: Text(template.description),
+                  title: Text(template.localisedName(context)),
+                  subtitle: Text(template.localisedDescription(context)),
                   onTap: () => _onSelect(context, ref, template),
                 );
               },
@@ -79,14 +84,18 @@ class NoteTemplatePickerSheet extends ConsumerWidget {
       if (!context.mounted) return;
       navigator.pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to create note: $e')),
+        SnackBar(content: Text(UserFacingError.message(e, action: 'create note'))),
       );
       return;
     }
 
     if (!context.mounted) return;
     navigator.pop();
-    router.push('/notes/${note.id}');
+    // Straight into the editor, not the detail view. The note was created a
+    // line ago and has nothing in it but the template's scaffolding, so a
+    // read-only preview of it is a screen with nothing to read and one more
+    // tap before the user can start writing.
+    router.push(Routes.noteEditFor(note.id));
   }
 }
 
@@ -97,6 +106,9 @@ Future<void> showNoteTemplatePicker(
   String? folderId,
 }) {
   return showModalBottomSheet<void>(
+      // Defaults to false: a scroll-controlled sheet otherwise draws its
+      // top edge behind the notch or Dynamic Island.
+      useSafeArea: true,
     context: context,
     isScrollControlled: true,
     showDragHandle: false,

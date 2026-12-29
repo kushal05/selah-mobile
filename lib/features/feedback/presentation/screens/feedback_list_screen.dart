@@ -1,3 +1,4 @@
+import '../../../../core/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/navigation/routes.dart';
 import '../../../../core/sync/models/feedback_thread_model.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
 
 /// Screen showing all feedback threads for the current user
 class FeedbackListScreen extends ConsumerWidget {
@@ -16,7 +19,7 @@ class FeedbackListScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Send Feedback'),
+        title: Text(l10n(context).sendFeedback),
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
       ),
@@ -26,11 +29,11 @@ class FeedbackListScreen extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Error loading feedback', style: TextStyle(color: Colors.grey.shade600)),
+              Text(l10n(context).couldNotLoadFeedback, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => ref.invalidate(feedbackThreadsStreamProvider),
-                child: const Text('Retry'),
+                child: Text(l10n(context).retry),
               ),
             ],
           ),
@@ -41,20 +44,20 @@ class FeedbackListScreen extends ConsumerWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.feedback_outlined, size: 64, color: Colors.grey.shade400),
+                  Icon(Icons.feedback_outlined, size: 64, color: context.hintText),
                   const SizedBox(height: 16),
                   Text(
-                    'No feedback yet',
+                    l10n(context).noFeedbackYet,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w500,
-                      color: Colors.grey.shade600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Tap + to send your first feedback',
-                    style: TextStyle(color: Colors.grey.shade500),
+                    l10n(context).tapToSendYourFirstFeedback,
+                    style: TextStyle(color: context.mutedText),
                   ),
                 ],
               ),
@@ -98,7 +101,7 @@ class _FeedbackThreadTile extends StatelessWidget {
             backgroundColor: _categoryColor(category).withValues(alpha: 0.15),
             child: Icon(
               _categoryIcon(category),
-              color: _categoryColor(category),
+              color: context.accentInk(_categoryColor(category)),
               size: 20,
             ),
           ),
@@ -136,13 +139,13 @@ class _FeedbackThreadTile extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             category.displayName,
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+            style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
           const Spacer(),
           if (thread.lastMessageAt != null)
             Text(
               _formatTime(thread.lastMessageAt!),
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+              style: TextStyle(fontSize: 13, color: context.mutedText),
             ),
         ],
       ),
@@ -157,19 +160,19 @@ class _FeedbackThreadTile extends StatelessWidget {
   Color _categoryColor(FeedbackCategory category) {
     switch (category) {
       case FeedbackCategory.bug:
-        return Colors.red;
+        return AppTheme.error;
       case FeedbackCategory.featureRequest:
-        return Colors.blue;
+        return AppTheme.brandBlue;
       case FeedbackCategory.uiIssue:
-        return Colors.orange;
+        return AppTheme.orange;
       case FeedbackCategory.performance:
-        return Colors.purple;
+        return AppTheme.brandPurple;
       case FeedbackCategory.account:
-        return Colors.teal;
+        return AppTheme.teal;
       case FeedbackCategory.content:
-        return Colors.green;
+        return AppTheme.emerald;
       case FeedbackCategory.other:
-        return Colors.grey;
+        return AppTheme.mutedGrey;
     }
   }
 
@@ -221,9 +224,9 @@ class _StatusBadge extends StatelessWidget {
       child: Text(
         status.displayName,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: _statusColor,
+          color: context.accentInk(_statusColor),
         ),
       ),
     );
@@ -232,15 +235,15 @@ class _StatusBadge extends StatelessWidget {
   Color get _statusColor {
     switch (status) {
       case FeedbackStatus.open:
-        return Colors.blue;
+        return AppTheme.info;
       case FeedbackStatus.inProgress:
-        return Colors.orange;
+        return AppTheme.orange;
       case FeedbackStatus.waitingForUser:
-        return Colors.amber.shade800;
+        return AppTheme.amber;
       case FeedbackStatus.resolved:
-        return Colors.green;
+        return AppTheme.success;
       case FeedbackStatus.closed:
-        return Colors.grey;
+        return AppTheme.mutedGrey;
     }
   }
 }

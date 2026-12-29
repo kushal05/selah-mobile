@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../database/sync_database.dart';
 import '../models/oplog_entry.dart';
+import '../repositories/synced_row_repository.dart';
 import '../utils/sync_logger.dart';
 import '../../testing/test_clock.dart';
 
@@ -49,38 +50,43 @@ class ForcePushService {
     final steps = <(String, Future<int> Function(int))>[
       ('Folders', _processFolders),
       ('Notes', _processNotes),
-      ('Note Blocks', _processNoteBlocks),
+      ('Note blocks', _processNoteBlocks),
       ('Prayers', _processPrayers),
       ('Promises', _processPromises),
       ('People', _processPeople),
       ('Songs', _processSongs),
-      ('Prayer Logs', _processPrayerLogs),
-      ('Prayer Updates', _processPrayerUpdates),
-      ('Promise Conditions', _processPromiseConditions),
-      ('User Profiles', _processUserProfiles),
+      ('Prayer logs', _processPrayerLogs),
+      ('Prayer updates', _processPrayerUpdates),
+      ('Promise conditions', _processPromiseConditions),
+      ('User profiles', _processUserProfiles),
       ('Friendships', _processFriendships),
-      ('Friend Requests', _processFriendRequests),
-      ('Blocked Users', _processBlockedUsers),
-      ('Shared Prayers', _processSharedPrayers),
-      ('Prayer Collaborators', _processPrayerCollaborators),
+      ('Friend requests', _processFriendRequests),
+      ('Blocked users', _processBlockedUsers),
+      ('Shared prayers', _processSharedPrayers),
+      ('Prayer collaborators', _processPrayerCollaborators),
       ('Groups', _processGroups),
-      ('Group Members', _processGroupMembers),
-      ('Group Prayers', _processGroupPrayers),
-      ('Group Announcements', _processGroupAnnouncements),
-      ('Pending Group Members', _processPendingGroupMembers),
+      ('Group members', _processGroupMembers),
+      ('Group prayers', _processGroupPrayers),
+      ('Group announcements', _processGroupAnnouncements),
+      ('Pending group members', _processPendingGroupMembers),
       ('Tags', _processTags),
-      ('Note Tags', _processNoteTags),
-      ('Prayer Tags', _processPrayerTags),
-      ('Promise Tags', _processPromiseTags),
-      ('Song Tags', _processSongTags),
-      ('Prayer People', _processPrayerPeople),
+      ('Note tags', _processNoteTags),
+      ('Prayer tags', _processPrayerTags),
+      ('Promise tags', _processPromiseTags),
+      ('Song tags', _processSongTags),
+      ('Song folders', _processSongFolders),
+      ('Prayer people', _processPrayerPeople),
       ('Preachers', _processPreachers),
-      ('Promise Prayer Links', _processPromisePrayerLinks),
-      ('Entity Access', _processEntityAccess),
-      ('Feedback Threads', _processFeedbackThreads),
-      ('Feedback Messages', _processFeedbackMessages),
-      ('Feedback Attachments', _processFeedbackAttachments),
-      ('Bible Reference History', _processBibleReferenceHistory),
+      ('Promise prayer links', _processPromisePrayerLinks),
+      ('Entity access', _processEntityAccess),
+      ('Feedback threads', _processFeedbackThreads),
+      ('Feedback messages', _processFeedbackMessages),
+      ('Feedback attachments', _processFeedbackAttachments),
+      ('Bible reference history', _processBibleReferenceHistory),
+      ('Bible highlights', _processBibleHighlights),
+      ('Bible verse notes', _processBibleVerseNotes),
+      for (final table in SyncedRowTable.all(_db))
+        (table.type.toDbValue(), (now) => _processSyncedRows(table, now)),
     ];
 
     for (final (label, processor) in steps) {
@@ -862,12 +868,42 @@ class ForcePushService {
             'updatedAt': r.updatedAt,
             'version': r.version,
             'deleted': r.deleted,
+            'trashedAt': r.trashedAt,
             'createdAt': r.createdAt,
+            'weight': r.weight,
           },
         ));
       }
     });
     SyncLogger.debug('Force push: ${rows.length} song tags');
+    return rows.length;
+  }
+
+  Future<int> _processSongFolders(int timestamp) async {
+    final rows = await _db.select(_db.syncSongFolders).get();
+    if (rows.isEmpty) return 0;
+    await _db.batch((batch) {
+      for (final r in rows) {
+        batch.insert(_db.oplog, _makeOplog(
+          entityType: 'song_folder',
+          entityId: r.id,
+          entityVersion: r.version,
+          timestamp: timestamp,
+          payload: {
+            'id': r.id,
+            'songId': r.songId,
+            'folderId': r.folderId,
+            'userId': r.userId,
+            'updatedAt': r.updatedAt,
+            'version': r.version,
+            'deleted': r.deleted,
+            if (r.trashedAt != null) 'trashedAt': r.trashedAt,
+            'createdAt': r.createdAt,
+          },
+        ));
+      }
+    });
+    SyncLogger.debug('Force push: ${rows.length} song folders');
     return rows.length;
   }
 
@@ -1103,6 +1139,85 @@ class ForcePushService {
       }
     });
     SyncLogger.debug('Force push: ${rows.length} bible reference history');
+    return rows.length;
+  }
+
+  Future<int> _processBibleHighlights(int timestamp) async {
+    final rows = await _db.select(_db.bibleHighlights).get();
+    if (rows.isEmpty) return 0;
+    await _db.batch((batch) {
+      for (final r in rows) {
+        batch.insert(_db.oplog, _makeOplog(
+          entityType: 'bible_highlight',
+          entityId: r.id,
+          entityVersion: r.version,
+          timestamp: timestamp,
+          payload: {
+            'id': r.id,
+            'userId': r.userId,
+            'bookId': r.bookId,
+            'chapter': r.chapter,
+            'verseStart': r.verseStart,
+            'verseEnd': r.verseEnd,
+            'color': r.color,
+            'note': r.note,
+            'version': r.version,
+            'deleted': r.deleted,
+            'createdAt': r.createdAt,
+            'updatedAt': r.updatedAt,
+          },
+        ));
+      }
+    });
+    SyncLogger.debug('Force push: ${rows.length} bible highlights');
+    return rows.length;
+  }
+
+  Future<int> _processBibleVerseNotes(int timestamp) async {
+    final rows = await _db.select(_db.bibleVerseNotes).get();
+    if (rows.isEmpty) return 0;
+    await _db.batch((batch) {
+      for (final r in rows) {
+        batch.insert(_db.oplog, _makeOplog(
+          entityType: 'bible_verse_note',
+          entityId: r.id,
+          entityVersion: r.version,
+          timestamp: timestamp,
+          payload: {
+            'id': r.id,
+            'userId': r.userId,
+            'bookId': r.bookId,
+            'chapter': r.chapter,
+            'verseStart': r.verseStart,
+            'verseEnd': r.verseEnd,
+            'content': r.content,
+            'version': r.version,
+            'deleted': r.deleted,
+            'createdAt': r.createdAt,
+            'updatedAt': r.updatedAt,
+          },
+        ));
+      }
+    });
+    SyncLogger.debug('Force push: ${rows.length} bible verse notes');
+    return rows.length;
+  }
+
+  Future<int> _processSyncedRows(SyncedRowTable table, int timestamp) async {
+    final rows = await table.rows(_db);
+    if (rows.isEmpty) return 0;
+    await _db.batch((batch) {
+      for (final row in rows) {
+        batch.insert(_db.oplog, _makeOplog(
+          entityType: table.type.toDbValue(),
+          entityId: row['id'] as String,
+          entityVersion: row['version'] as int,
+          timestamp: timestamp,
+          payload: row,
+        ));
+      }
+    });
+    SyncLogger.debug('Force push: ${rows.length} ${table.type.toDbValue()}');
     return rows.length;
   }
 

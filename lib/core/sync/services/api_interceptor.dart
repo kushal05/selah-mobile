@@ -20,12 +20,23 @@ class ApiInterceptor {
   final AuthService authService;
   final http.Client _inner;
 
+  /// This device's id, for a refresh whose caller did not pass one.
+  ///
+  /// The server files the new refresh token under the id the refresh carries.
+  /// Most callers had none to give, so most tokens were filed under no device
+  /// — and the server will only forgive a refresh token presented twice (a
+  /// response lost to a backgrounded app or a timeout) when it knows which
+  /// device the token belongs to. Without it, the retry counted as theft and
+  /// signed the user out on every device.
+  final String? Function()? deviceIdResolver;
+
   bool _isRefreshing = false;
   Completer<bool>? _refreshCompleter;
 
   ApiInterceptor({
     required this.config,
     required this.authService,
+    this.deviceIdResolver,
     http.Client? httpClient,
   }) : _inner = httpClient ?? http.Client();
 
@@ -57,6 +68,19 @@ class ApiInterceptor {
       return _refreshCompleter!.future;
     }
 
+    // The debug test session holds a token the server never issued, so a
+    // refresh is guaranteed to 401 — and the 401 branch below clears local
+    // auth, which would eject the tester back to the login screen on the
+    // first background sync. Fail the refresh without calling out and
+    // without touching the stored token.
+    if (authService.isTestSession) {
+      SyncLogger.info(
+        '[Interceptor] Test session — skipping token refresh and keeping '
+        'local auth. Authenticated calls will 401; this is expected.',
+      );
+      return false;
+    }
+
     _isRefreshing = true;
     _refreshCompleter = Completer<bool>();
 
@@ -69,7 +93,8 @@ class ApiInterceptor {
       }
 
       final body = <String, dynamic>{'refreshToken': refreshToken};
-      if (deviceId != null) body['deviceId'] = deviceId;
+      final device = deviceId ?? deviceIdResolver?.call();
+      if (device != null && device.isNotEmpty) body['deviceId'] = device;
 
       final response = await _inner
           .post(
@@ -79,18 +104,18 @@ class ApiInterceptor {
           )
           .timeout(config.httpTimeout);
 
+      // Signed out meanwhile, perhaps into another account: the answer, good or
+      // bad, is about a session that is not this one.
+      final current = authService.currentToken;
+      if (current == null || current.refreshToken != refreshToken) {
+        SyncLogger.warning('[Interceptor] Session changed during refresh');
+        _refreshCompleter!.complete(false);
+        return false;
+      }
+
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final tokens = data['tokens'] as Map<String, dynamic>;
-
-        final currentUserId = authService.currentToken?.userId;
-        if (currentUserId == null) {
-          SyncLogger.warning(
-            '[Interceptor] Token became null during refresh — possible logout race',
-          );
-          _refreshCompleter!.complete(false);
-          return false;
-        }
 
         final newToken = AuthToken(
           accessToken: tokens['accessToken'] as String,
@@ -98,7 +123,7 @@ class ApiInterceptor {
           expiresAt: DateTime.fromMillisecondsSinceEpoch(
             tokens['expiresAt'] as int,
           ),
-          userId: currentUserId,
+          userId: current.userId,
         );
 
         await authService.saveToken(newToken);
@@ -200,18 +225,22 @@ class ApiInterceptor {
   }
 
   /// Execute a DELETE request with token refresh + retry logic.
+  /// [body] is optional because most DELETEs carry none. Leaving a group does:
+  /// it has to say what to do with the group on the way out, and whether a
+  /// successor was chosen.
   Future<http.Response> delete(
     Uri url, {
     Map<String, String>? headers,
+    Object? body,
     Duration? timeout,
   }) {
     return _executeWithRetry(
       () => _inner
-          .delete(url, headers: headers ?? this.headers())
+          .delete(url, headers: headers ?? this.headers(), body: body)
           .timeout(timeout ?? config.httpTimeout),
       headers: headers,
       rebuildRequest: () => _inner
-          .delete(url, headers: headers ?? this.headers())
+          .delete(url, headers: headers ?? this.headers(), body: body)
           .timeout(timeout ?? config.httpTimeout),
     );
   }
@@ -246,7 +275,11 @@ class ApiInterceptor {
               '[Interceptor] SECURITY: TOKEN_REUSE_DETECTED — '
               'skipping token refresh, clearing auth state',
             );
-            await authService.clearToken();
+            // The test session's token is local-only, so a reuse report
+            // about it says nothing about a real compromised session.
+            if (!authService.isTestSession) {
+              await authService.clearToken();
+            }
             return response;
           }
 

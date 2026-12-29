@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'field_timestamps.dart';
 import 'sync_entity.dart';
 import '../../testing/test_clock.dart';
 
@@ -15,9 +16,9 @@ class ChordLine {
   const ChordLine({required this.lineIndex, required this.rawChords});
 
   Map<String, dynamic> toJson() => {
-        'lineIndex': lineIndex,
-        'rawChords': rawChords,
-      };
+    'lineIndex': lineIndex,
+    'rawChords': rawChords,
+  };
 
   factory ChordLine.fromJson(Map<String, dynamic> json) {
     return ChordLine(
@@ -84,6 +85,11 @@ class SongModel implements SyncEntity {
   /// Free-form notes or references related to the song
   final String notes;
 
+  /// Id of the catalog song this one was copied from, or null for a song typed
+  /// by hand. Set once at creation and carried through every update, so it is
+  /// deliberately not in [mergeableFields].
+  final String? catalogSongId;
+
   /// Whether song has chord annotations (structured or legacy)
   final bool hasChords;
 
@@ -105,6 +111,9 @@ class SongModel implements SyncEntity {
   /// Creation timestamp
   final int createdAt;
 
+  /// When each field last changed, for field-level merge.
+  final Map<String, int> fieldUpdatedAt;
+
   const SongModel({
     required this.id,
     required this.userId,
@@ -119,6 +128,7 @@ class SongModel implements SyncEntity {
     required this.preview,
     required this.tags,
     this.notes = '',
+    this.catalogSongId,
     required this.hasChords,
     required this.isFavorite,
     required this.updatedAt,
@@ -126,7 +136,22 @@ class SongModel implements SyncEntity {
     required this.deleted,
     this.trashedAt,
     required this.createdAt,
+    this.fieldUpdatedAt = const {},
   });
+
+  /// The fields a merge may resolve independently.
+  static const mergeableFields = [
+    'title',
+    'folderId',
+    'lyrics',
+    'chords',
+    'scale',
+    'language',
+    'book',
+    'tags',
+    'notes',
+    'isFavorite',
+  ];
 
   @override
   bool get isDeleted => deleted == 1;
@@ -167,6 +192,7 @@ class SongModel implements SyncEntity {
       'preview': preview,
       'tags': tags,
       'notes': notes,
+      if (catalogSongId != null) 'catalogSongId': catalogSongId,
       'hasChords': hasChords,
       'isFavorite': isFavorite,
       'updatedAt': updatedAt,
@@ -174,6 +200,7 @@ class SongModel implements SyncEntity {
       'deleted': deleted,
       if (trashedAt != null) 'trashedAt': trashedAt,
       'createdAt': createdAt,
+      'fieldUpdatedAt': fieldUpdatedAt,
     };
   }
 
@@ -192,6 +219,7 @@ class SongModel implements SyncEntity {
       preview: json['preview'] as String? ?? '',
       tags: json['tags'] as String? ?? '',
       notes: json['notes'] as String? ?? '',
+      catalogSongId: json['catalogSongId'] as String?,
       hasChords: _parseBool(json['hasChords']),
       isFavorite: _parseBool(json['isFavorite']),
       updatedAt: json['updatedAt'] as int,
@@ -199,6 +227,7 @@ class SongModel implements SyncEntity {
       deleted: _parseDeleted(json['deleted']),
       trashedAt: json['trashedAt'] as int?,
       createdAt: json['createdAt'] as int,
+      fieldUpdatedAt: parseFieldTimestamps(json['fieldUpdatedAt']),
     );
   }
 
@@ -230,11 +259,13 @@ class SongModel implements SyncEntity {
     String? book,
     String tags = '',
     String notes = '',
+    String? catalogSongId,
   }) {
     final now = TestClock.now();
     final preview = _generatePreview(lyrics);
-    final chordLinesJson =
-        chordLines.isEmpty ? '' : jsonEncode(chordLines.map((c) => c.toJson()).toList());
+    final chordLinesJson = chordLines.isEmpty
+        ? ''
+        : jsonEncode(chordLines.map((c) => c.toJson()).toList());
     final hasChords = chords.isNotEmpty || chordLinesJson.isNotEmpty;
 
     return SongModel(
@@ -251,12 +282,14 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: false,
       updatedAt: now,
       version: 1,
       deleted: 0,
       createdAt: now,
+      fieldUpdatedAt: {for (final f in mergeableFields) f: now},
     );
   }
 
@@ -278,12 +311,25 @@ class SongModel implements SyncEntity {
     String? notes,
     bool? isFavorite,
   }) {
+    final now = TestClock.now();
+    final stamped = Map<String, int>.from(fieldUpdatedAt);
+    if (title != null) stamped['title'] = now;
+    if (folderId != null) stamped['folderId'] = now;
+    if (lyrics != null) stamped['lyrics'] = now;
+    if (chords != null) stamped['chords'] = now;
+    if (scale != null) stamped['scale'] = now;
+    if (language != null) stamped['language'] = now;
+    if (book != null) stamped['book'] = now;
+    if (tags != null) stamped['tags'] = now;
+    if (notes != null) stamped['notes'] = now;
+    if (isFavorite != null) stamped['isFavorite'] = now;
+
     final newLyrics = lyrics ?? this.lyrics;
     final newChords = chords ?? this.chords;
     final newChordLinesJson = chordLines != null
         ? (chordLines.isEmpty
-            ? ''
-            : jsonEncode(chordLines.map((c) => c.toJson()).toList()))
+              ? ''
+              : jsonEncode(chordLines.map((c) => c.toJson()).toList()))
         : chordLinesJson;
 
     return SongModel(
@@ -300,13 +346,15 @@ class SongModel implements SyncEntity {
       preview: lyrics != null ? _generatePreview(newLyrics) : preview,
       tags: tags ?? this.tags,
       notes: notes ?? this.notes,
+      catalogSongId: catalogSongId,
       hasChords: newChords.isNotEmpty || newChordLinesJson.isNotEmpty,
       isFavorite: isFavorite ?? this.isFavorite,
-      updatedAt: TestClock.now(),
+      updatedAt: now,
       version: version + 1,
       deleted: deleted,
       trashedAt: trashedAt,
       createdAt: createdAt,
+      fieldUpdatedAt: stamped,
     );
   }
 
@@ -331,6 +379,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: TestClock.now(),
@@ -338,6 +387,7 @@ class SongModel implements SyncEntity {
       deleted: 1,
       trashedAt: trashedAt,
       createdAt: createdAt,
+      fieldUpdatedAt: fieldUpdatedAt,
     );
   }
 
@@ -358,6 +408,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: now,
@@ -365,6 +416,7 @@ class SongModel implements SyncEntity {
       deleted: deleted,
       trashedAt: now,
       createdAt: createdAt,
+      fieldUpdatedAt: fieldUpdatedAt,
     );
   }
 
@@ -384,6 +436,7 @@ class SongModel implements SyncEntity {
       preview: preview,
       tags: tags,
       notes: notes,
+      catalogSongId: catalogSongId,
       hasChords: hasChords,
       isFavorite: isFavorite,
       updatedAt: TestClock.now(),
@@ -391,6 +444,7 @@ class SongModel implements SyncEntity {
       deleted: deleted,
       trashedAt: null,
       createdAt: createdAt,
+      fieldUpdatedAt: fieldUpdatedAt,
     );
   }
 

@@ -3,12 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/sync/models/prayer_log_model.dart';
 import '../../../../core/sync/models/prayer_model.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../providers/pray_today_provider.dart';
 import '../widgets/pray_today_card.dart';
 import '../widgets/pray_today_completion.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../../../../core/services/user_facing_error.dart';
+import '../../../../shared/utils/date_format.dart';
+import '../../../../shared/widgets/undo_snackbar.dart';
+import '../../../../core/navigation/routes.dart';
 
 /// Unified daily prayer flow screen
 ///
@@ -30,6 +37,16 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
   final Map<String, GlobalKey> _cardKeys = {};
   List<PrayerModel> _todaysPrayers = [];
   Set<String> _loggedPrayerIds = {};
+
+  /// Prayers whose description is open in full. Held here, beside which are
+  /// logged, because the list disposes cards that scroll out of view.
+  final Set<String> _expandedPrayerIds = {};
+
+  /// Prayers with a log under way — sheet open or write in flight. The card's
+  /// button stays live until the write lands and the card shows it logged, so
+  /// without this a second tap in that gap opened the sheet again and could
+  /// record the prayer twice.
+  final Set<String> _loggingPrayerIds = {};
   bool _isLoading = true;
   bool _autoLogAttempted = false;
   String _sessionDate = '';
@@ -108,26 +125,36 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
   }
 
   Future<void> _logPrayer(String prayerId) async {
+    if (!_loggingPrayerIds.add(prayerId)) return;
+    try {
+      await _logPrayerOnce(prayerId);
+    } finally {
+      _loggingPrayerIds.remove(prayerId);
+    }
+  }
+
+  Future<void> _logPrayerOnce(String prayerId) async {
     final userId = ref.read(currentUserIdProvider);
     final prayerLogRepo = ref.read(prayerLogRepositoryProvider);
 
-    // Show optional note dialog
-    final note = await _showNoteDialog();
-    if (note == null) return; // User cancelled
-
+    // One tap logs it. This used to open a sheet asking how it went, but the
+    // note it collected was never shown anywhere — a second tap per prayer,
+    // and from the home-screen widget a form before anything was logged, for
+    // text nobody could read back. Written thoughts go in "Add update" on the
+    // prayer, which is shown. A mistaken tap is undone from the snackbar.
+    final PrayerLogModel log;
     try {
-      await prayerLogRepo.logPrayer(
+      log = await prayerLogRepo.logPrayer(
         prayerId: prayerId,
         userId: userId,
-        note: note,
         sessionDate: _sessionDate,
       );
     } catch (e, st) {
       debugPrint('Failed to log prayer: $e\n$st');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Failed to log prayer'),
+          SnackBar(
+            content: Text(l10n(context).couldNotLogPrayer),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -143,52 +170,21 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
 
     // Auto-scroll to next unlogged prayer
     _scrollToNextUnlogged(prayerId);
-  }
 
-  Future<String?> _showNoteDialog() async {
-    final controller = TextEditingController();
-    try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Log Prayer'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Add an optional note (or leave blank):',
-                style: TextStyle(fontSize: 14, color: Colors.grey),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  hintText: 'Optional reflection...',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(null),
-              child: const Text('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text),
-              child: const Text('Log'),
-            ),
-          ],
-        ),
-      );
-      return result;
-    } finally {
-      controller.dispose();
-    }
+    final strings = l10n(context);
+    showUndoSnackBar(
+      context,
+      itemLabel: strings.prayer,
+      customMessage: strings.prayerLogged,
+      undoneMessage: strings.prayerLogUndone,
+      undoFailedMessage: strings.couldNotUndoPrayerLog,
+      onUndo: () async {
+        await prayerLogRepo.deleteLog(log.id);
+        // Back to unlogged — and, if this was the last one, from the
+        // completion screen back to the list.
+        if (mounted) setState(() => _loggedPrayerIds.remove(prayerId));
+      },
+    );
   }
 
   void _scrollToNextUnlogged(String justLoggedId) {
@@ -230,13 +226,14 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
+          tooltip: l10n(context).actionBack,
           icon: const Icon(Icons.arrow_back),
           onPressed: () => context.pop(),
         ),
-        title: const Text('Pray Today'),
+        title: Text(l10n(context).prayToday),
         elevation: 0,
         backgroundColor: Colors.transparent,
-        foregroundColor: Colors.black87,
+        foregroundColor: context.primaryText,
       ),
       body: _isLoading
           ? const ListTileSkeletonList(count: 5, hasLeading: false)
@@ -245,65 +242,53 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
               : _allPrayersLogged
                   ? PrayTodayCompletion(
                       totalPrayers: _todaysPrayers.length,
-                      onReviewLogs: () {
-                        // Could navigate to log history
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Prayer logs saved'),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                      onAddReflection: () async {
-                        final controller = TextEditingController();
-                        try {
-                          await showDialog(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('Today\'s Reflection'),
-                              content: TextField(
-                                controller: controller,
-                                maxLines: 5,
-                                decoration: InputDecoration(
-                                  hintText:
-                                      'What stood out during prayer today?',
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide:
-                                        BorderSide(color: Colors.grey.shade300),
-                                  ),
-                                ),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.of(context).pop(),
-                                  child: const Text('Cancel'),
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.of(context).pop();
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content:
-                                            Text('Reflection saved'),
-                                        behavior: SnackBarBehavior.floating,
-                                      ),
-                                    );
-                                  },
-                                  child: const Text('Save'),
-                                ),
-                              ],
-                            ),
-                          );
-                        } finally {
-                          controller.dispose();
-                        }
-                      },
+                      // Per-prayer log counts live on Prayer analytics.
+                      // This showed a "Prayer logs saved" message and went
+                      // nowhere.
+                      onReviewLogs: () =>
+                          context.push(Routes.prayerAnalytics),
+                      // The session's logs are what Habits' prayer streak
+                      // counts. This was "Add a reflection", whose dialog
+                      // said "Reflection saved" and kept nothing.
+                      onViewHabits: () => context.push(Routes.habits),
                       onExit: () => context.pop(),
                     )
                   : _buildPrayerList(),
     );
+  }
+
+
+  /// Marks a prayer answered or archives it, without leaving the session.
+  Future<void> _setStatus(PrayerModel prayer, {required bool answered}) async {
+    final strings = l10n(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = ref.read(prayerRepositoryProvider);
+    try {
+      if (answered) {
+        await repo.markAsAnswered(prayer.id);
+      } else {
+        await repo.archivePrayer(prayer.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _todaysPrayers.removeWhere((p) => p.id == prayer.id);
+        _cardKeys.remove(prayer.id);
+      });
+      messenger.showSnackBar(SnackBar(
+        content: Text(answered
+            ? strings.prayerMarkedAnswered
+            : strings.prayerArchived),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text(UserFacingError.message(e,
+            action: answered ? 'mark this prayer answered' : 'archive this prayer')),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppTheme.errorSurface,
+      ));
+    }
   }
 
   Widget _buildEmptyState() {
@@ -320,26 +305,26 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
                 color: AppTheme.brandBlue.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.favorite_border,
                 size: 40,
-                color: AppTheme.brandBlue,
+                color: context.accentInk(AppTheme.brandBlue),
               ),
             ),
             const SizedBox(height: 24),
             Text(
-              'No prayers for today',
+              l10n(context).noPrayersForToday,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Add prayers with daily or recurring frequency to see them here.',
+              l10n(context).addPrayersWithDailyOrRecurringFrequencyToSee,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey.shade600,
+                fontSize: 16,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -363,16 +348,16 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
                   Text(
                     _getFormattedDate(),
                     style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey.shade600,
+                      fontSize: 16,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                   ),
                   Text(
                     '$_loggedCount / ${_todaysPrayers.length}',
-                    style: const TextStyle(
-                      fontSize: 14,
+                    style: TextStyle(
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.brandBlue,
+                      color: context.accentInk(AppTheme.brandBlue),
                     ),
                   ),
                 ],
@@ -385,7 +370,7 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
                   value: _todaysPrayers.isEmpty
                       ? 0
                       : _loggedCount / _todaysPrayers.length,
-                  backgroundColor: Colors.grey.shade200,
+                  backgroundColor: context.subtleFill,
                   valueColor: const AlwaysStoppedAnimation<Color>(
                       AppTheme.teal),
                   minHeight: 6,
@@ -399,7 +384,9 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
         Expanded(
           child: ListView.builder(
             controller: _scrollController,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            // No horizontal inset: PrayTodayCard carries cardMargin itself,
+            // as every other card in the app does.
+            padding: const EdgeInsets.only(bottom: 24),
             itemCount: _todaysPrayers.length,
             itemBuilder: (context, index) {
               final prayer = _todaysPrayers[index];
@@ -408,7 +395,19 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
                 prayer: prayer,
                 isLogged: _loggedPrayerIds.contains(prayer.id),
                 onLogPress: () => _logPrayer(prayer.id),
+                isExpanded: _expandedPrayerIds.contains(prayer.id),
+                onToggleExpanded: () => setState(() {
+                  if (!_expandedPrayerIds.remove(prayer.id)) {
+                    _expandedPrayerIds.add(prayer.id);
+                  }
+                }),
                 onTap: () => context.push('/prayers/${prayer.id}'),
+                // Answering a prayer usually happens *while* praying it, so
+                // the session is exactly where the state change belongs. It
+                // previously meant leaving, opening the prayer, and coming
+                // back.
+                onMarkAnswered: () => _setStatus(prayer, answered: true),
+                onArchive: () => _setStatus(prayer, answered: false),
               );
             },
           ),
@@ -418,15 +417,6 @@ class _PrayTodayScreenState extends ConsumerState<PrayTodayScreen> {
   }
 
   String _getFormattedDate() {
-    final now = DateTime.now();
-    const weekdays = [
-      'Monday', 'Tuesday', 'Wednesday', 'Thursday',
-      'Friday', 'Saturday', 'Sunday'
-    ];
-    const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'
-    ];
-    return '${weekdays[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}';
+    return formatWeekdayAndLongDate(DateTime.now());
   }
 }

@@ -43,6 +43,12 @@ class Songs extends Table {
   /// (e.g. author, source URL, performance notes)
   TextColumn get notes => text().withDefault(const Constant(''))();
 
+  /// Id of the catalog song this one was copied from (null for songs typed by
+  /// hand). Set once, when the user adds a song from the hosted catalog; it is
+  /// never edited afterwards, so it is not a mergeable field. Lets catalog
+  /// search mark songs already in the library.
+  TextColumn get catalogSongId => text().nullable()();
+
   /// Structured chord lines as JSON array, stored separately from lyrics.
   /// Each entry: {"lineIndex": int, "rawChords": "G D Em C"}
   /// lineIndex maps to the corresponding lyric line.
@@ -68,6 +74,11 @@ class Songs extends Table {
 
   /// Creation timestamp (Unix milliseconds)
   IntColumn get createdAt => integer()();
+
+  /// Per-field update timestamps for field-level merge conflict resolution.
+  /// JSON map of {fieldName: timestampMs}. Empty for rows written before this
+  /// column existed, which fall back to entity-level merge.
+  TextColumn get fieldUpdatedAt => text().withDefault(const Constant('{}'))();
 
   @override
   Set<Column> get primaryKey => {id};

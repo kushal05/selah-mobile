@@ -7,13 +7,28 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/services/chord_transposition.dart';
 import '../../../../core/sync/models/song_model.dart';
-import '../../../../core/sync/models/tag_model.dart';
+import '../../domain/song_search_ranker.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../shared/widgets/skeletons/skeletons.dart';
+import '../../../../core/theme/theme_colors.dart';
+import '../../../../l10n/l10n.dart';
+import '../widgets/catalog_search_results.dart';
+import '../widgets/song_filter_dialog.dart';
+
+/// Which songs the search box looks through.
+enum _SongSearchScope {
+  /// The user's own library: offline, with the combinable filters.
+  mySongs,
+
+  /// The hosted song catalog: online only, language filter, add-to-library.
+  catalog,
+}
 
 /// Dedicated Song Search screen with combinable filters.
 /// Filters: tags (multi-select), scale/key (single), folder, free-text (title).
-/// Runs entirely offline using Realm/Drift queries.
+///
+/// "My songs" runs entirely offline using Drift queries. "Catalog" searches the
+/// hosted song catalog on the server and can add a result to the library.
 class SongSearchScreen extends ConsumerStatefulWidget {
   const SongSearchScreen({super.key});
 
@@ -25,14 +40,26 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
   final _searchController = TextEditingController();
   Timer? _debounce;
 
-  List<SongModel> _results = [];
+  List<RankedSong> _results = [];
   bool _isLoading = false;
   bool _hasSearched = false;
 
-  // Filter state
-  String? _selectedScale;
-  String? _selectedFolderId;
-  final Set<String> _selectedTags = {};
+  // One immutable value rather than three mutable fields. The tag set used to
+  // be mutated in place from inside a bottom sheet, which is how the screen came
+  // to show a selection it had never searched with.
+  SongSearchFilters _filters = SongSearchFilters.none;
+
+  _SongSearchScope _scope = _SongSearchScope.mySongs;
+
+  /// The trimmed, debounced text the catalog view is searching for. Held apart
+  /// from the controller so the catalog is not asked on every keystroke.
+  String _catalogQuery = '';
+
+  /// Held from the tap until the dialog closes. The dialog waits on three
+  /// loads before it appears, and a second tap in that gap opened a second
+  /// dialog underneath carrying the old filters — so Apply on it quietly undid
+  /// whatever had just been applied in the first.
+  bool _filtersOpen = false;
 
   @override
   void initState() {
@@ -52,12 +79,45 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
     // Trigger rebuild so the clear button appears/disappears
     setState(() {});
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), () {
-      _performSearch();
-    });
+    _debounce = Timer(const Duration(milliseconds: 250), _applyQuery);
   }
 
+  /// Sends the current text to whichever scope is showing.
+  void _applyQuery() {
+    if (!mounted) return;
+    if (_scope == _SongSearchScope.catalog) {
+      final query = _searchController.text.trim();
+      if (query != _catalogQuery) setState(() => _catalogQuery = query);
+    } else {
+      _performSearch();
+    }
+  }
+
+  void _setScope(_SongSearchScope scope) {
+    if (scope == _scope) return;
+    _debounce?.cancel();
+    setState(() {
+      _scope = scope;
+      if (scope == _SongSearchScope.catalog) {
+        _catalogQuery = _searchController.text.trim();
+      }
+    });
+    // The local results were last computed for whatever was typed before the
+    // switch, so they are brought up to date on the way back.
+    if (scope == _SongSearchScope.mySongs) _performSearch();
+  }
+
+  /// Bumped by every search; only the newest may write results.
+  ///
+  /// Two things start a search — typing (after a 250ms pause) and applying
+  /// filters — and nothing ordered them. A typed search still in flight when
+  /// filters were applied could finish second and put its unfiltered results
+  /// on screen under a badge saying filters were on.
+  int _searchGeneration = 0;
+
   Future<void> _performSearch() async {
+    final generation = ++_searchGeneration;
+    bool isCurrent() => mounted && generation == _searchGeneration;
     setState(() => _isLoading = true);
 
     final songRepo = ref.read(songRepositoryProvider);
@@ -65,36 +125,39 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
 
     try {
       // Collect subtree folder IDs for recursive folder filtering
+      final filters = _filters;
       List<String>? subtreeFolderIds;
-      if (_selectedFolderId != null) {
+      if (filters.folderId != null) {
         final folderRepo = ref.read(folderRepositoryProvider);
         final descendants =
-            await folderRepo.getAllDescendants(_selectedFolderId!);
+            await folderRepo.getAllDescendants(filters.folderId!);
         subtreeFolderIds = [
-          _selectedFolderId!,
+          filters.folderId!,
           ...descendants.map((f) => f.id),
         ];
       }
 
-      final results = await songRepo.searchSongsFiltered(
+      final results = await songRepo.searchSongsRanked(
         userId: userId,
         textQuery: _searchController.text.trim().isEmpty
             ? null
             : _searchController.text.trim(),
-        scale: _selectedScale,
-        folderId: _selectedFolderId,
+        scale: filters.scale,
+        folderId: filters.folderId,
         folderIds: subtreeFolderIds,
-        tagIds: _selectedTags.isEmpty ? null : _selectedTags.toList(),
+        tagIds: filters.tagIds.isEmpty ? null : filters.tagIds.toList(),
+        language: filters.language,
       );
 
-      if (!mounted) return;
+      // A newer search owns the screen now, including its loading state.
+      if (!isCurrent()) return;
       setState(() {
         _results = results;
         _isLoading = false;
         _hasSearched = true;
       });
     } catch (_) {
-      if (mounted) {
+      if (isCurrent()) {
         setState(() {
           _isLoading = false;
           _hasSearched = true;
@@ -105,135 +168,42 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tagsAsync = ref.watch(songTagsProvider);
-    final scalesAsync = ref.watch(songScalesProvider);
-    final foldersAsync = ref.watch(songFoldersStreamProvider);
-
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
         leading: IconButton(
+          tooltip: l10n(context).actionBack,
           icon: const Icon(Icons.arrow_back),
           onPressed: () => context.pop(),
         ),
-        title: const Text('Song Search'),
+        title: Text(l10n(context).songSearch),
       ),
       body: SafeArea(
         child: Column(
           children: [
-            // Search field
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: TextField(
-                controller: _searchController,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: 'Search by title...',
-                  filled: true,
-                  fillColor: Colors.white,
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear),
-                          onPressed: () {
-                            _searchController.clear();
-                            _performSearch();
-                          },
-                        )
-                      : null,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(50),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-                onChanged: _onSearchChanged,
-              ),
+              child: _buildSearchField(context),
             ),
-
-            // Filter chips row
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    // Scale filter
-                    scalesAsync.when(
-                      data: (scales) => _FilterChip(
-                        label: _selectedScale == null
-                            ? 'Key'
-                            : 'Key: $_selectedScale',
-                        isActive: _selectedScale != null,
-                        onTap: () => _showScaleFilter(scales),
-                      ),
-                      loading: () => const SizedBox.shrink(),
-                      error: (e, _) {
-                        debugPrint('SongSearchScreen: failed to load scales: $e');
-                        return const SizedBox.shrink();
-                      },
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<_SongSearchScope>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                      value: _SongSearchScope.mySongs,
+                      label: Text(l10n(context).songScopeMySongs),
                     ),
-                    const SizedBox(width: 8),
-
-                    // Tag filters
-                    tagsAsync.when(
-                      data: (tags) => _FilterChip(
-                        label: _selectedTags.isEmpty
-                            ? 'Tags'
-                            : 'Tags (${_selectedTags.length})',
-                        isActive: _selectedTags.isNotEmpty,
-                        onTap: () => _showTagFilter(tags),
-                      ),
-                      loading: () => const SizedBox.shrink(),
-                      error: (e, _) {
-                        debugPrint('SongSearchScreen: failed to load tags: $e');
-                        return const SizedBox.shrink();
-                      },
+                    ButtonSegment(
+                      value: _SongSearchScope.catalog,
+                      label: Text(l10n(context).songScopeCatalog),
                     ),
-                    const SizedBox(width: 8),
-
-                    // Folder filter
-                    foldersAsync.when(
-                      data: (folders) {
-                        if (folders.isEmpty) return const SizedBox.shrink();
-                        final activeFolderName = _selectedFolderId != null
-                            ? folders
-                                .where((f) => f.id == _selectedFolderId)
-                                .map((f) => f.name)
-                                .firstOrNull
-                            : null;
-                        return _FilterChip(
-                          label: activeFolderName ?? 'Songbook',
-                          isActive: _selectedFolderId != null,
-                          onTap: () => _showFolderFilter(folders),
-                        );
-                      },
-                      loading: () => const SizedBox.shrink(),
-                      error: (e, _) {
-                        debugPrint('SongSearchScreen: failed to load folders: $e');
-                        return const SizedBox.shrink();
-                      },
-                    ),
-
-                    // Clear all filters
-                    if (_selectedScale != null ||
-                        _selectedTags.isNotEmpty ||
-                        _selectedFolderId != null) ...[
-                      const SizedBox(width: 8),
-                      ActionChip(
-                        label: const Text('Clear all',
-                            style: TextStyle(fontSize: 12)),
-                        onPressed: () {
-                          setState(() {
-                            _selectedScale = null;
-                            _selectedFolderId = null;
-                            _selectedTags.clear();
-                          });
-                          _performSearch();
-                        },
-                      ),
-                    ],
                   ],
+                  selected: {_scope},
+                  onSelectionChanged: (s) => _setScope(s.first),
                 ),
               ),
             ),
@@ -248,7 +218,171 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
     );
   }
 
+  /// The search field, in the songs colours rather than the app's blue.
+  ///
+  /// The blue was never chosen here. The field set only `border`, and the
+  /// theme's `enabledBorder` and `focusedBorder` outrank it, so the app-wide
+  /// 2pt brandBlue focus ring drew around it — immediately, since the field
+  /// autofocuses — along with a blue cursor and blue selection handles. Every
+  /// state is set explicitly now so nothing falls through to the theme.
+  Widget _buildSearchField(BuildContext context) {
+    // accentInk for anything drawn as a line or glyph: the true orange is too
+    // light to clear 3:1 against a light field. The fill and the highlight use
+    // the true orange, faintly, because they carry no meaning of their own.
+    final ink = context.accentInk(AppTheme.orange);
+    final pill = BorderRadius.circular(50);
+
+    return TextSelectionTheme(
+      data: TextSelectionThemeData(
+        cursorColor: ink,
+        selectionColor: AppTheme.orange.withValues(alpha: 0.35),
+        selectionHandleColor: ink,
+      ),
+      child: TextField(
+        controller: _searchController,
+        autofocus: true,
+        cursorColor: ink,
+        decoration: InputDecoration(
+          hintText: _scope == _SongSearchScope.catalog
+              ? l10n(context).searchCatalogHint
+              : l10n(context).searchTitleTagsOrLyrics,
+          filled: true,
+          fillColor: AppTheme.orange.withValues(alpha: AppTheme.alphaLight),
+          prefixIcon: Icon(Icons.search, color: ink),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_searchController.text.isNotEmpty)
+                IconButton(
+                  tooltip: l10n(context).clearSearch,
+                  icon: const Icon(Icons.clear),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() {});
+                    _debounce?.cancel();
+                    _applyQuery();
+                  },
+                ),
+              // The filters (key, tags, songbook) describe the user's own songs;
+              // the catalog has only a language filter, in its own view.
+              if (_scope == _SongSearchScope.mySongs) _buildFilterButton(context),
+            ],
+          ),
+          border: OutlineInputBorder(
+            borderRadius: pill,
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: pill,
+            borderSide: BorderSide.none,
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: pill,
+            borderSide: BorderSide(color: ink, width: 2),
+          ),
+        ),
+        onChanged: _onSearchChanged,
+      ),
+    );
+  }
+
+  /// Opens the filter dialog. The badge counts the kinds of filter in force —
+  /// key, tags, songbook — so it reads 1 to 3, not the number of tags ticked.
+  Widget _buildFilterButton(BuildContext context) {
+    final count = _filters.activeCount;
+    return IconButton(
+      tooltip: l10n(context).filterSongs,
+      onPressed: _openFilters,
+      icon: Badge(
+        isLabelVisible: count > 0,
+        label: Text('$count'),
+        // The true orange with whichever label clears it — the same pairing
+        // as the dialog's Apply button, so the two read as one control.
+        backgroundColor: AppTheme.orange,
+        textColor: AppTheme.onAccent(AppTheme.orange),
+        child: Icon(
+          Icons.filter_list_rounded,
+          color: count > 0
+              ? context.accentInk(AppTheme.orange)
+              : context.mutedText,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFilters() async {
+    if (_filtersOpen) return;
+    _filtersOpen = true;
+    try {
+      await _runFilterDialog();
+    } finally {
+      _filtersOpen = false;
+    }
+  }
+
+  Future<void> _runFilterDialog() async {
+    // Awaited rather than read with valueOrNull: a dialog opened before the
+    // tags had loaded would otherwise say "No tags available" when there are
+    // tags — a wrong answer, not a missing one. These are local queries, so the
+    // wait is a frame or two. A failure still opens the dialog, without that
+    // section's choices, which is what the old chips did.
+    Future<List<T>> load<T>(Future<List<T>> f, String what) =>
+        f.catchError((Object e) {
+          debugPrint('SongSearchScreen: failed to load $what: $e');
+          return <T>[];
+        });
+
+    // The keys, tags and languages come from FutureProviders, which load once
+    // and are then kept for the session. Read as they were, the dialog offered
+    // the choices of whenever it was first opened: a song added in Tamil, or a
+    // new tag, did not appear until the app restarted. Refreshed on each open
+    // instead — three small local queries, the last on an indexed column.
+    // Songbooks need nothing: theirs is a stream, and already current.
+    ref
+      ..invalidate(songScalesProvider)
+      ..invalidate(songTagsProvider)
+      ..invalidate(songLanguagesProvider);
+
+    final (dbScales, tags, songbooks, languages) = await (
+      load(ref.read(songScalesProvider.future), 'scales'),
+      load(ref.read(songTagsProvider.future), 'tags'),
+      load(ref.read(songFoldersStreamProvider.future), 'songbooks'),
+      load(ref.read(songLanguagesProvider.future), 'languages'),
+    ).wait;
+    if (!mounted) return;
+
+    // Majors, then minors, each in the chromatic order ChordTransposer already
+    // lists them in. Sorting the merged set alphabetically — which this did —
+    // interleaved them as A, Ab, Abm, Am, B…, so finding G meant reading the
+    // whole grid. Any key a song carries that the standard lists lack goes at
+    // the end rather than being dropped.
+    const standard = [
+      ...ChordTransposer.majorKeys,
+      ...ChordTransposer.minorKeys,
+    ];
+    final extra = dbScales.where((k) => !standard.contains(k)).toSet().toList()
+      ..sort();
+    final scales = [...standard, ...extra];
+
+    final chosen = await SongFilterDialog.show(
+      context,
+      initial: _filters,
+      scales: scales,
+      tags: tags,
+      songbooks: songbooks,
+      languages: languages,
+    );
+    if (chosen == null || chosen == _filters || !mounted) return;
+
+    setState(() => _filters = chosen);
+    _performSearch();
+  }
+
   Widget _buildResults() {
+    if (_scope == _SongSearchScope.catalog) {
+      return CatalogSearchResults(query: _catalogQuery);
+    }
+
     if (_isLoading) {
       return const ListTileSkeletonList(count: 6, hasLeading: false);
     }
@@ -262,11 +396,11 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.search_off, size: 48, color: Colors.grey.shade300),
+            Icon(Icons.search_off, size: 48, color: context.mutedText),
             const SizedBox(height: 12),
             Text(
-              'No songs found',
-              style: TextStyle(fontSize: 16, color: Colors.grey.shade500),
+              l10n(context).noSongsFound,
+              style: TextStyle(fontSize: 16, color: context.mutedText),
             ),
           ],
         ),
@@ -277,9 +411,11 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       itemCount: _results.length,
       itemBuilder: (context, index) {
-        final song = _results[index];
+        final ranked = _results[index];
+        final song = ranked.song;
         return _SongSearchResultCard(
           song: song,
+          matchedTagIds: ranked.matchedTagIds,
           searchQuery: _searchController.text.trim(),
           onTap: () => context.push('/songs/${song.id}'),
         );
@@ -288,221 +424,21 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
   }
 
   // ==================== Filter Dialogs ====================
-
-  void _showScaleFilter(List<String> scales) {
-    final allScales = [
-      ...ChordTransposer.majorKeys,
-      ...ChordTransposer.minorKeys,
-    ];
-    // Merge DB scales with standard scale list, avoiding duplicates
-    final mergedScales = <String>{...allScales, ...scales}.toList()..sort();
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Filter by Key',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListTile(
-                      leading: Icon(
-                        _selectedScale == null
-                            ? Icons.check_circle
-                            : Icons.circle_outlined,
-                        color: _selectedScale == null
-                            ? Theme.of(context).primaryColor
-                            : Colors.grey,
-                      ),
-                      title: const Text('Any key'),
-                      onTap: () {
-                        setState(() => _selectedScale = null);
-                        Navigator.pop(ctx);
-                        _performSearch();
-                      },
-                    ),
-                    ...mergedScales.map((s) => ListTile(
-                          leading: Icon(
-                            _selectedScale == s
-                                ? Icons.check_circle
-                                : Icons.circle_outlined,
-                            color: _selectedScale == s
-                                ? Theme.of(context).primaryColor
-                                : Colors.grey,
-                          ),
-                          title: Text(s),
-                          dense: true,
-                          onTap: () {
-                            setState(() => _selectedScale = s);
-                            Navigator.pop(ctx);
-                            _performSearch();
-                          },
-                        )),
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showTagFilter(List<TagModel> availableTags) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    Text('Filter by Tags',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600)),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _performSearch();
-                      },
-                      child: const Text('Apply'),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              if (availableTags.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('No tags available'),
-                )
-              else
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: availableTags.map((tag) {
-                        final selected = _selectedTags.contains(tag.id);
-                        return CheckboxListTile(
-                          title: Text(tag.name),
-                          value: selected,
-                          onChanged: (v) {
-                            setSheetState(() {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedTags.add(tag.id);
-                                } else {
-                                  _selectedTags.remove(tag.id);
-                                }
-                              });
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 16),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _showFolderFilter(List<dynamic> folders) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Filter by Songbook',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: Icon(
-                _selectedFolderId == null
-                    ? Icons.check_circle
-                    : Icons.circle_outlined,
-                color: _selectedFolderId == null
-                    ? Theme.of(context).primaryColor
-                    : Colors.grey,
-              ),
-              title: const Text('All songbooks'),
-              onTap: () {
-                setState(() => _selectedFolderId = null);
-                Navigator.pop(ctx);
-                _performSearch();
-              },
-            ),
-            ...folders.map((folder) => ListTile(
-                  leading: Icon(
-                    _selectedFolderId == folder.id
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    color: _selectedFolderId == folder.id
-                        ? Theme.of(context).primaryColor
-                        : Colors.grey,
-                  ),
-                  title: Text(folder.name),
-                  onTap: () {
-                    setState(() => _selectedFolderId = folder.id);
-                    Navigator.pop(ctx);
-                    _performSearch();
-                  },
-                )),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 // ==================== Result Card ====================
 
 class _SongSearchResultCard extends StatelessWidget {
   final SongModel song;
+
+  /// Tags that matched the search or the filter, strongest first.
+  final List<String> matchedTagIds;
   final String searchQuery;
   final VoidCallback onTap;
 
   const _SongSearchResultCard({
     required this.song,
+    this.matchedTagIds = const [],
     required this.searchQuery,
     required this.onTap,
   });
@@ -531,7 +467,7 @@ class _SongSearchResultCard extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.cardSurface,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -543,8 +479,8 @@ class _SongSearchResultCard extends StatelessWidget {
                 color: AppTheme.orange.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.music_note,
-                  color: AppTheme.orange, size: 18),
+              child: Icon(Icons.music_note,
+                  color: context.accentInk(AppTheme.orange), size: 18),
             ),
             const SizedBox(width: 12),
 
@@ -556,7 +492,7 @@ class _SongSearchResultCard extends StatelessWidget {
                   Text(
                     song.title,
                     style: const TextStyle(
-                        fontSize: 15, fontWeight: FontWeight.w600),
+                        fontSize: 16, fontWeight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -576,9 +512,9 @@ class _SongSearchResultCard extends StatelessWidget {
                           ),
                           child: Text(
                             'Key: ${song.scale}',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: AppTheme.orange,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: context.accentInk(AppTheme.orange),
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -588,13 +524,13 @@ class _SongSearchResultCard extends StatelessWidget {
                       Text(
                         song.language,
                         style: TextStyle(
-                            fontSize: 12, color: Colors.grey.shade600),
+                            fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
                       ),
                     ],
                   ),
 
                   // Tag chips from junction table
-                  _SongTagChips(songId: song.id),
+                  _SongTagChips(songId: song.id, matchedTagIds: matchedTagIds),
 
                   // Lyric snippet (if text search matched lyrics)
                   if (lyricSnippet != null) ...[
@@ -602,8 +538,8 @@ class _SongSearchResultCard extends StatelessWidget {
                     Text(
                       lyricSnippet,
                       style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade500,
+                        fontSize: 13,
+                        color: context.mutedText,
                         fontStyle: FontStyle.italic,
                       ),
                       maxLines: 2,
@@ -614,7 +550,7 @@ class _SongSearchResultCard extends StatelessWidget {
               ),
             ),
 
-            Icon(Icons.chevron_right, color: Colors.grey.shade400),
+            Icon(Icons.chevron_right, color: context.hintText),
           ],
         ),
       ),
@@ -624,69 +560,15 @@ class _SongSearchResultCard extends StatelessWidget {
 
 // ==================== Filter Chip Widget ====================
 
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  const _FilterChip({
-    required this.label,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: isActive
-                ? colorScheme.primary.withValues(alpha: 0.1)
-                : Colors.grey.shade100,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isActive
-                  ? colorScheme.primary.withValues(alpha: 0.4)
-                  : Colors.grey.shade300,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: isActive ? colorScheme.primary : Colors.grey.shade600,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(
-                Icons.keyboard_arrow_down,
-                size: 16,
-                color: isActive ? colorScheme.primary : Colors.grey.shade500,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Displays tag chips for a song, resolved from the junction table.
 class _SongTagChips extends ConsumerWidget {
   final String songId;
 
-  const _SongTagChips({required this.songId});
+  /// Shown first, so the three chips that fit say why the song is a result.
+  final List<String> matchedTagIds;
+
+  const _SongTagChips({required this.songId, this.matchedTagIds = const []});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -699,7 +581,11 @@ class _SongTagChips extends ConsumerWidget {
         return allTagsAsync.when(
           data: (allTags) {
             final tagMap = {for (final t in allTags) t.id: t.name};
-            final names = tagIds
+            final ordered = [
+              ...matchedTagIds.where(tagIds.contains),
+              ...tagIds.where((id) => !matchedTagIds.contains(id)),
+            ];
+            final names = ordered
                 .where((id) => tagMap.containsKey(id))
                 .map((id) => tagMap[id]!)
                 .take(3)
@@ -715,13 +601,13 @@ class _SongTagChips extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
-                            color: Colors.grey.shade100,
+                            color: context.subtleFill,
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
                             tag,
                             style: TextStyle(
-                                fontSize: 10, color: Colors.grey.shade600),
+                                fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
                           ),
                         ))
                     .toList(),
