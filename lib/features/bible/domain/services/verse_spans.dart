@@ -65,6 +65,11 @@ class VerseSpan {
 
   const VerseSpan(this.start, this.end, this.text);
 
+  bool covers(int verse) => verse >= start && verse <= end;
+
+  /// Every verse in the row, in order.
+  List<int> get verses => [for (var v = start; v <= end; v++) v];
+
   /// "4", or "4–6" for a merged passage.
   String get label => formatVerseRange(start, end);
 
@@ -208,7 +213,7 @@ List<ComparePassage> buildPassages({
         for (var i = 0; i < versions.length; i++)
           PassageVersion(labels[i], [
             for (final s in versions[i])
-              if (verses.any((v) => v >= s.start && v <= s.end)) s,
+              if (verses.any(s.covers)) s,
           ]),
       ]),
   ];

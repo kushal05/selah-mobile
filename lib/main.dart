@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'shared/widgets/keyboard_inset_guard.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +26,7 @@ import 'core/providers/theme_preferences.dart';
 import 'core/theme/app_theme.dart';
 import 'features/bible/data/bible_database_service.dart';
 import 'features/bible/presentation/providers/bible_providers.dart';
+import 'features/reading_plans/presentation/providers/reading_plan_providers.dart';
 import 'features/bible_search/presentation/providers/bible_search_providers.dart';
 import 'shared/widgets/dialogs/update_dialog.dart';
 import 'shared/widgets/maintenance_screen.dart';
@@ -194,6 +197,12 @@ class _SelahAppState extends ConsumerState<SelahApp>
     switch (state) {
       case AppLifecycleState.resumed:
         syncService?.onAppResumed();
+        // The date may have changed while the app was away.
+        ref.invalidate(todayProvider);
+        // So may the time zone, which plan reminders go by.
+        unawaited(NotificationService.useDeviceTimeZone().then((_) {
+          if (mounted) ref.invalidate(reminderTimeZoneProvider);
+        }));
         _maybeReCheckUpdate();
         _maybeRefreshRemoteConfig();
         // Refresh widget data when the user returns to the app.
@@ -331,6 +340,13 @@ class _SelahAppState extends ConsumerState<SelahApp>
         '${trashPurge.stackTrace}',
       );
     }
+
+    final reminderFix = ref.watch(reminderTimeZoneFixProvider);
+    if (reminderFix is AsyncError) {
+      debugPrint('Moving reminders to local time failed: ${reminderFix.error}');
+    }
+    // Keeps this phone's plan reminders in step with the plans.
+    ref.watch(planReminderSyncProvider);
 
     // Listen for app update results and show dialog when an update is available.
     ref.listen<AsyncValue<AppUpdateResult?>>(appUpdateProvider, (prev, next) {

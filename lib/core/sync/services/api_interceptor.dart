@@ -104,18 +104,18 @@ class ApiInterceptor {
           )
           .timeout(config.httpTimeout);
 
+      // Signed out meanwhile, perhaps into another account: the answer, good or
+      // bad, is about a session that is not this one.
+      final current = authService.currentToken;
+      if (current == null || current.refreshToken != refreshToken) {
+        SyncLogger.warning('[Interceptor] Session changed during refresh');
+        _refreshCompleter!.complete(false);
+        return false;
+      }
+
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final tokens = data['tokens'] as Map<String, dynamic>;
-
-        final currentUserId = authService.currentToken?.userId;
-        if (currentUserId == null) {
-          SyncLogger.warning(
-            '[Interceptor] Token became null during refresh — possible logout race',
-          );
-          _refreshCompleter!.complete(false);
-          return false;
-        }
 
         final newToken = AuthToken(
           accessToken: tokens['accessToken'] as String,
@@ -123,7 +123,7 @@ class ApiInterceptor {
           expiresAt: DateTime.fromMillisecondsSinceEpoch(
             tokens['expiresAt'] as int,
           ),
-          userId: currentUserId,
+          userId: current.userId,
         );
 
         await authService.saveToken(newToken);

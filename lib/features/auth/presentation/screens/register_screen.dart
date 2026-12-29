@@ -116,8 +116,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
     setState(() => _isGoogleLoading = false);
 
     if (success) {
+      // The router has moved on by itself, to the link that was waiting or home.
       ref.read(tutorialServiceProvider).setPending();
-      if (mounted) context.go(Routes.home);
     } else {
       final error = ref.read(authNotifierProvider);
       if (error.hasError) {
@@ -167,7 +167,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
       // Tells the platform the credential was accepted, which is what
       // prompts the keychain / password manager to offer to save it.
       TextInput.finishAutofillContext();
-      if (mounted) context.go(Routes.home);
+      // The router has moved on by itself.
     } else {
       final error = ref.read(authNotifierProvider);
       final message = error.error?.toString() ?? 'Registration failed';

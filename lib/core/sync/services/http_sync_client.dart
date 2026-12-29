@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../../database/sync_database.dart' show SyncDatabase;
 import '../config/sync_config.dart';
 import '../models/oplog_entry.dart';
 import '../utils/sync_logger.dart';
@@ -267,14 +268,17 @@ class HttpSyncClient implements SyncApiClient {
   }
 
   @override
-  Future<PullResponse> pullOperations({String? cursor}) async {
+  Future<PullResponse> pullOperations(
+      {String? cursor, String? types}) async {
     await interceptor.ensureValidToken(deviceId: deviceId);
 
     final uri = Uri.parse(config.pullEndpoint).replace(
       queryParameters: {
         'deviceId': deviceId,
         'limit': config.pullBatchSize.toString(),
-        if (cursor != null) 'cursor': cursor,
+        'cursor': ?cursor,
+        'types': ?types,
+        'schema': '${SyncDatabase.currentSchemaVersion}',
       },
     );
 

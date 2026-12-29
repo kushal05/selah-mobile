@@ -1756,7 +1756,8 @@ class _InMemorySyncApiClient implements SyncApiClient {
   int pullCallCount = 0;
 
   @override
-  Future<PullResponse> pullOperations({String? cursor}) async {
+  Future<PullResponse> pullOperations(
+      {String? cursor, String? types}) async {
     pullCallCount++;
     if (alwaysRequireFullSync) {
       return PullResponse(

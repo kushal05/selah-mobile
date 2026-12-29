@@ -2,28 +2,106 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/sync/models/sync_entity.dart';
+import '../../../../core/theme/app_theme.dart';
 
-/// Preset highlight color palette for Bible verses.
-enum HighlightColor {
-  yellow(Color(0xFFFFF9C4), Color(0xFFF9A825), 'Yellow'),
-  green(Color(0xFFC8E6C9), Color(0xFF2E7D32), 'Green'),
-  blue(Color(0xFFBBDEFB), Color(0xFF1565C0), 'Blue'),
-  pink(Color(0xFFF8BBD0), Color(0xFFC2185B), 'Pink'),
-  orange(Color(0xFFFFE0B2), Color(0xFFEF6C00), 'Orange'),
-  purple(Color(0xFFE1BEE7), Color(0xFF7B1FA2), 'Purple');
-
+/// A highlight colour: one of six presets, or one the user picked.
+///
+/// Stored by [name]: a preset's own name, or `#RRGGBB`. Two colours are equal
+/// when their names are; [label] is only what the user calls it.
+///
+/// Highlighted text is always [AppTheme.onHighlight], so a picked colour is
+/// lightened until that text reads on it. That happens here, in the only way to
+/// make one, so an unreadable highlight cannot exist.
+@immutable
+class HighlightColor {
+  final String name;
   final Color backgroundColor;
+
+  /// Darker partner, for glyphs and outlines
   final Color foregroundColor;
-  final String label;
 
-  const HighlightColor(this.backgroundColor, this.foregroundColor, this.label);
+  /// The user's own name for it, if they gave one
+  final String? label;
 
-  static HighlightColor fromName(String name) {
-    return HighlightColor.values.firstWhere(
-      (c) => c.name == name,
-      orElse: () => HighlightColor.yellow,
+  const HighlightColor._(this.name, this.backgroundColor, this.foregroundColor,
+      [this.label]);
+
+  static const yellow =
+      HighlightColor._('yellow', Color(0xFFFFF9C4), Color(0xFFF9A825));
+  static const green =
+      HighlightColor._('green', Color(0xFFC8E6C9), Color(0xFF2E7D32));
+  static const blue =
+      HighlightColor._('blue', Color(0xFFBBDEFB), Color(0xFF1565C0));
+  static const pink =
+      HighlightColor._('pink', Color(0xFFF8BBD0), Color(0xFFC2185B));
+  static const orange =
+      HighlightColor._('orange', Color(0xFFFFE0B2), Color(0xFFEF6C00));
+  static const purple =
+      HighlightColor._('purple', Color(0xFFE1BEE7), Color(0xFF7B1FA2));
+
+  /// What the reader offers until the user edits the list.
+  static const presets = [yellow, green, blue, pink, orange, purple];
+
+  /// WCAG's minimum for body text.
+  static const minContrast = 4.5;
+
+  /// The user's colour, lightened (keeping its hue) if text would not read.
+  factory HighlightColor.custom(Color picked) {
+    var hsl = HSLColor.fromColor(picked.withValues(alpha: 1));
+    var color = _rounded(hsl.toColor());
+    while (AppTheme.contrastRatio(AppTheme.onHighlight, color) < minContrast) {
+      hsl = hsl.withLightness((hsl.lightness + 0.01).clamp(0.0, 1.0));
+      color = _rounded(hsl.toColor());
+    }
+    final hex = (color.toARGB32() & 0xFFFFFF)
+        .toRadixString(16)
+        .padLeft(6, '0')
+        .toUpperCase();
+    return HighlightColor._(
+      '#$hex',
+      color,
+      hsl.withLightness(hsl.lightness * 0.45).toColor(),
     );
   }
+
+  /// The channels as they will be stored, so what is measured is what is shown.
+  static Color _rounded(Color c) => Color(c.toARGB32());
+
+  /// The colour stored as [name], or null if it is not one.
+  static HighlightColor? tryParse(String name) {
+    for (final preset in presets) {
+      if (preset.name == name) return preset;
+    }
+    final rgb = parseHex(name);
+    return rgb == null ? null : HighlightColor.custom(rgb);
+  }
+
+  /// Reads `RRGGBB`, with or without a leading `#`.
+  static Color? parseHex(String text) {
+    final match = RegExp(r'^#?([0-9a-fA-F]{6})$').firstMatch(text.trim());
+    return match == null
+        ? null
+        : Color(0xFF000000 | int.parse(match[1]!, radix: 16));
+  }
+
+  /// A name from a newer build is shown as yellow but keeps its name, so
+  /// saving the highlight here does not turn it yellow everywhere.
+  static HighlightColor fromName(String name) =>
+      tryParse(name) ??
+      HighlightColor._(name, yellow.backgroundColor, yellow.foregroundColor);
+
+  HighlightColor withLabel(String? label) => HighlightColor._(
+      name, backgroundColor, foregroundColor, label == '' ? null : label);
+
+  @override
+  bool operator ==(Object other) =>
+      other is HighlightColor && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
+
+  @override
+  String toString() => 'HighlightColor($name)';
 }
 
 /// Domain entity representing a Bible verse highlight.

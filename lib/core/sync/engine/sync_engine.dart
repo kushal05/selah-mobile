@@ -11,6 +11,7 @@ import '../config/sync_config.dart';
 import '../models/oplog_entry.dart';
 import '../models/song_tag_model.dart';
 import '../services/sync_api_client.dart';
+import '../repositories/synced_row_repository.dart';
 import 'oplog_compressor.dart';
 import '../utils/sync_logger.dart';
 import 'conflict_resolver.dart';
@@ -85,10 +86,38 @@ class SyncEngine {
   SyncEngineState get state => _state;
 
   /// Whether sync is currently in progress
+  ///
+  /// A sync left over from an account that signed out does not count: it may
+  /// wait on the network for a while yet, and the next account need not.
   bool get isSyncing =>
-      _state == SyncEngineState.pushing ||
-      _state == SyncEngineState.pulling ||
-      _state == SyncEngineState.applying;
+      _syncingSession == _db.userSession &&
+      (_state == SyncEngineState.pushing ||
+          _state == SyncEngineState.pulling ||
+          _state == SyncEngineState.applying);
+
+  /// The [SyncDatabase.userSession] the last sync started under.
+  int? _syncingSession;
+
+  /// Whether the running code belongs to a sync whose account signed out.
+  bool get _signedOut {
+    final session = Zone.current[#syncSession];
+    return session != null && session != _db.userSession;
+  }
+
+  void _checkSession() {
+    if (_signedOut) throw const _SignedOutException();
+  }
+
+  /// Every write that could put something back after a sign-out goes through
+  /// here. The check is inside the transaction, so the wipe cannot come between
+  /// it and the write.
+  Future<T> _write<T>(Future<T> Function() write) => _db.transaction(() {
+        _checkSession();
+        return write();
+      });
+
+  Future<void> _updateState(SyncStateCompanion state) =>
+      _write(() => _db.updateSyncState(state));
 
   SyncEngine({
     required SyncDatabase db,
@@ -154,7 +183,19 @@ class SyncEngine {
   /// Trigger a full sync (push then pull)
   ///
   /// Per spec: Push phase runs first, then pull phase
-  Future<SyncResult> sync() async {
+  Future<SyncResult> sync() => runZoned(
+        () async {
+          try {
+            return await _sync();
+          } on _SignedOutException {
+            SyncLogger.info('Sync dropped: its account signed out');
+            return SyncResult.failure('Signed out', Duration.zero);
+          }
+        },
+        zoneValues: {#syncSession: _db.userSession},
+      );
+
+  Future<SyncResult> _sync() async {
     if (isSyncing) {
       // Flag so we re-sync after the current cycle completes,
       // rather than silently dropping the request.
@@ -184,6 +225,8 @@ class SyncEngine {
       }
 
       // PUSH PHASE
+      _checkSession();
+      _syncingSession = _db.userSession;
       _setState(SyncEngineState.pushing);
       final pushResult = await _executePushPhase();
       operationsPushed = pushResult.operationsPushed;
@@ -231,6 +274,8 @@ class SyncEngine {
 
       return result;
     } catch (e, st) {
+      // Whatever it failed with: it is no failure of the next account's.
+      _checkSession();
       SyncLogger.error('Sync failed (attempt $_consecutiveFailures)', e, st);
       // Cap the counter so it can't grow unbounded — backoff retries already
       // stop at BackoffConfig.maxRetries; this just keeps the field sane.
@@ -436,6 +481,7 @@ class SyncEngine {
       while (true) {
         List<PushOpResult> results;
         try {
+          _checkSession();
           results = await _apiClient.pushOperations(entriesToPush);
         } on SyncApiException catch (e) {
           // 429: pause and retry this batch (nothing was applied yet)
@@ -479,7 +525,7 @@ class SyncEngine {
     }
 
     // Update last push timestamp
-    await _db.updateSyncState(
+    await _updateState(
       SyncStateCompanion(
         lastPushTimestamp: Value(TestClock.now()),
         pendingOpsCount: const Value(0),
@@ -539,6 +585,39 @@ class SyncEngine {
   /// any transient server-side refusal into permanent loss of a local change.
   static const _maxPushAttempts = 5;
 
+  /// Fetches everything of [types] once, apart from the normal pull and its
+  /// cursor (see [SyncState.backfillTypes]). If it fails, the next sync tries
+  /// again: it must not hold up the rest.
+  Future<void> _backfill(String types) async {
+    try {
+      String? cursor;
+      while (true) {
+        _checkSession();
+        final page =
+            await _apiClient.pullOperations(cursor: cursor, types: types);
+        for (var i = 0; i < page.operations.length; i += _applyChunkSize) {
+          await _write(() async {
+            for (final op in page.operations.skip(i).take(_applyChunkSize)) {
+              try {
+                await _applyRemoteOperation(op);
+              } catch (e, st) {
+                if (!_isUnparseableOperation(e)) rethrow;
+                SyncLogger.error('Skipping unparseable ${op.opId}', e, st);
+              }
+            }
+          });
+        }
+        if (!page.hasMore || page.cursor == cursor) break;
+        cursor = page.cursor;
+      }
+      await _updateState(
+        const SyncStateCompanion(backfillTypes: Value(null)),
+      );
+    } catch (e, st) {
+      SyncLogger.error('Fetching $types failed; the next sync retries', e, st);
+    }
+  }
+
   Future<_PullResult> _executePullPhase() async {
     var operationsPulled = 0;
     var deadLetteredSkipped = 0;
@@ -561,6 +640,9 @@ class SyncEngine {
 
     // Get current cursor
     final syncState = await _db.getSyncState();
+    if (syncState.backfillTypes case final types?) {
+      await _backfill(types);
+    }
     var cursor = syncState.lastRemoteCursor;
 
     // Pull until no more operations
@@ -576,6 +658,7 @@ class SyncEngine {
       var pullRateLimitRetries = 0;
       while (true) {
         try {
+          _checkSession();
           response = await _apiClient.pullOperations(cursor: cursor);
           break; // success — exit retry loop
         } on SyncApiException catch (e) {
@@ -611,7 +694,7 @@ class SyncEngine {
         fullSyncRestarts++;
 
         // Reset cursor to null so the next pull starts from the beginning
-        await _db.updateSyncState(
+        await _updateState(
           const SyncStateCompanion(lastRemoteCursor: Value(null)),
         );
 
@@ -626,7 +709,15 @@ class SyncEngine {
       );
 
       if (response.operations.isEmpty) {
-        break;
+        // A page of nothing but types this build cannot read comes out empty.
+        // Move past it, or every later pull stops at the same page.
+        if (response.cursor == cursor) break;
+        cursor = response.cursor;
+        await _updateState(
+          SyncStateCompanion(lastRemoteCursor: Value(cursor)),
+        );
+        if (!response.hasMore) break;
+        continue;
       }
 
       // Accumulate entity type counts across all batches
@@ -690,7 +781,7 @@ class SyncEngine {
         final appliedOpIds = <String>[];
 
         try {
-          await _db.transaction(() async {
+          await _write(() async {
             chunkApplied = 0;
             chunkSkipped = 0;
             chunkConflicts = 0;
@@ -748,12 +839,14 @@ class SyncEngine {
           // so the tally survives it.
           final op = failingOp;
           if (op != null) {
-            final attempts = await _db.recordRemoteOpFailure(
-              opId: op.opId,
-              entityType: op.entityType.toDbValue(),
-              entityId: op.entityId,
-              error: (failingError ?? e).toString(),
-              now: TestClock.now(),
+            final attempts = await _write(
+              () => _db.recordRemoteOpFailure(
+                opId: op.opId,
+                entityType: op.entityType.toDbValue(),
+                entityId: op.entityId,
+                error: (failingError ?? e).toString(),
+                now: TestClock.now(),
+              ),
             );
 
             failureRecorded.add(op.opId);
@@ -818,7 +911,7 @@ class SyncEngine {
       // so block-only updates are invisible until we touch the note row.
       for (final noteId in notesNeedingRebuild) {
         try {
-          await _rebuildNoteDocumentJson(noteId);
+          await _write(() => _rebuildNoteDocumentJson(noteId));
         } catch (e) {
           SyncLogger.warning(
             'Failed to rebuild documentJson for note $noteId: $e',
@@ -833,7 +926,7 @@ class SyncEngine {
 
       // Update cursor
       cursor = response.cursor;
-      await _db.updateSyncState(
+      await _updateState(
         SyncStateCompanion(lastRemoteCursor: Value(cursor)),
       );
 
@@ -846,7 +939,9 @@ class SyncEngine {
     // Re-apply any local edits the server rejected as conflicts, now that the
     // pull has brought down the versions they conflicted with.
     if (awaitingRebase.isNotEmpty) {
-      final rebased = await _rebaseConflictedOps(serverPayloadsForRebase);
+      final rebased = await _write(
+        () => _rebaseConflictedOps(serverPayloadsForRebase),
+      );
       if (rebased > 0) {
         SyncLogger.info(
           'Rebased $rebased conflicted local edit(s); they will push on the '
@@ -856,7 +951,7 @@ class SyncEngine {
     }
 
     // Update last pull timestamp
-    await _db.updateSyncState(
+    await _updateState(
       SyncStateCompanion(lastPullTimestamp: Value(TestClock.now())),
     );
 
@@ -977,6 +1072,13 @@ class SyncEngine {
           break;
         case OplogEntityType.habitLog:
           hadConflict = await _applyHabitLogOperation(remoteOp);
+          break;
+        case OplogEntityType.highlightPalette:
+        case OplogEntityType.verseList:
+        case OplogEntityType.verseListItem:
+        case OplogEntityType.readingPlan:
+        case OplogEntityType.readingPlanProgress:
+          hadConflict = await _applySyncedRowOperation(remoteOp);
           break;
       }
     });
@@ -2888,6 +2990,27 @@ class SyncEngine {
     );
   }
 
+  /// Apply an operation on one of the [SyncedRowTable] types, whose payload is
+  /// the whole row. Combined with the row here, never put over it: an edit made
+  /// while this pull was running stays, and still goes up with the next push.
+  Future<bool> _applySyncedRowOperation(OplogEntry remoteOp) {
+    final table = SyncedRowTable.of(_db, remoteOp.entityType);
+    return _db.transaction(() async {
+      final local = await table.find(_db, remoteOp.entityId);
+      // Nothing to delete, and a delete need not carry a whole row.
+      if (local == null && remoteOp.operation == OplogOperation.delete) {
+        return false;
+      }
+      final remote = {
+        ...remoteOp.payload,
+        'id': remoteOp.entityId,
+        'deleted': _remoteDeletedFlag(remoteOp),
+      };
+      await table.write(_db, mergeSyncedRows(local ?? remote, remote));
+      return false;
+    });
+  }
+
   Future<bool> _applyHabitLogOperation(OplogEntry remoteOp) async {
     final local = await (_db.select(
       _db.habitLogs,
@@ -3404,7 +3527,7 @@ class SyncEngine {
 
   /// Update sync status in database
   Future<void> _updateSyncStatus(String status, {String? error}) async {
-    await _db.updateSyncState(
+    await _updateState(
       SyncStateCompanion(
         syncStatus: Value(status),
         lastError: Value(error),
@@ -3417,11 +3540,13 @@ class SyncEngine {
 
   /// Set state and log
   void _setState(SyncEngineState newState) {
+    if (_signedOut) return;
     _state = newState;
   }
 
   /// Emit progress update
   void _emitProgress(SyncProgress progress) {
+    if (_signedOut) return;
     _progressController.add(progress);
   }
 
@@ -3563,6 +3688,11 @@ class SyncIncompleteException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Thrown to end a sync whose account has signed out.
+class _SignedOutException implements Exception {
+  const _SignedOutException();
 }
 
 /// Whether [error] means this operation can never be applied, however many

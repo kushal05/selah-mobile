@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_colors.dart';
@@ -98,7 +99,8 @@ class TagPickerField extends StatelessWidget {
   Widget build(BuildContext context) {
     final sorted = sortedTagOptions(options);
 
-    return LayoutBuilder(
+    return _NoIntrinsicSize(
+      child: LayoutBuilder(
       builder: (context, constraints) {
         final widths = [
           for (final o in sorted)
@@ -151,6 +153,35 @@ class TagPickerField extends StatelessWidget {
           ],
         );
       },
+      ),
     );
   }
+}
+
+/// Answers "how big would you like to be?" with nothing, for a child that
+/// cannot say. An [AlertDialog] asks its content that before laying it out, and
+/// a [LayoutBuilder] throws when asked. The real layout is not affected.
+class _NoIntrinsicSize extends SingleChildRenderObjectWidget {
+  const _NoIntrinsicSize({required Widget super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderNoIntrinsicSize();
+}
+
+class _RenderNoIntrinsicSize extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) => 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => 0;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.smallest;
 }

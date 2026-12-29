@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../database/sync_database.dart';
 import '../models/oplog_entry.dart';
+import '../repositories/synced_row_repository.dart';
 import '../utils/sync_logger.dart';
 import '../../testing/test_clock.dart';
 
@@ -84,6 +85,8 @@ class ForcePushService {
       ('Bible reference history', _processBibleReferenceHistory),
       ('Bible highlights', _processBibleHighlights),
       ('Bible verse notes', _processBibleVerseNotes),
+      for (final table in SyncedRowTable.all(_db))
+        (table.type.toDbValue(), (now) => _processSyncedRows(table, now)),
     ];
 
     for (final (label, processor) in steps) {
@@ -1197,6 +1200,24 @@ class ForcePushService {
       }
     });
     SyncLogger.debug('Force push: ${rows.length} bible verse notes');
+    return rows.length;
+  }
+
+  Future<int> _processSyncedRows(SyncedRowTable table, int timestamp) async {
+    final rows = await table.rows(_db);
+    if (rows.isEmpty) return 0;
+    await _db.batch((batch) {
+      for (final row in rows) {
+        batch.insert(_db.oplog, _makeOplog(
+          entityType: table.type.toDbValue(),
+          entityId: row['id'] as String,
+          entityVersion: row['version'] as int,
+          timestamp: timestamp,
+          payload: row,
+        ));
+      }
+    });
+    SyncLogger.debug('Force push: ${rows.length} ${table.type.toDbValue()}');
     return rows.length;
   }
 

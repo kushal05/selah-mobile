@@ -7,6 +7,7 @@ import '../../../../l10n/l10n.dart';
 import '../../domain/models/bible_highlight_entity.dart';
 import '../../domain/services/verse_selection.dart';
 import '../providers/bible_chapter_providers.dart';
+import 'highlight_color_label.dart';
 
 /// The panel that appears over the chapter when verses are selected: highlight
 /// colours (one tap applies), the notes on the selected verses, and the actions
@@ -30,6 +31,7 @@ class VerseSelectionPanel extends ConsumerStatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onSaveAsPromise;
   final VoidCallback onAddToNotes;
+  final VoidCallback onAddToList;
 
   const VerseSelectionPanel({
     super.key,
@@ -43,6 +45,7 @@ class VerseSelectionPanel extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onSaveAsPromise,
     required this.onAddToNotes,
+    required this.onAddToList,
   });
 
   @override
@@ -125,6 +128,15 @@ class _VerseSelectionPanelState extends ConsumerState<VerseSelectionPanel> {
         selected.every((v) => widget.highlights.any((h) => h.coversVerse(v)));
     final colors = touched.map((h) => h.color).toSet();
     final current = allCovered && colors.length == 1 ? colors.single : null;
+
+    final palette = ref.watch(highlightPaletteProvider).valueOrNull ??
+        HighlightColor.presets;
+    // A colour the user has since removed from the list still shows on the
+    // verses that have it, first, so it is not mistaken for no highlight.
+    final offered = [
+      ...colors.where((c) => !palette.contains(c)),
+      ...palette,
+    ];
 
     final noteRepo = ref.read(bibleVerseNoteRepositoryProvider);
     final highlightRepo = ref.read(bibleHighlightRepositoryProvider);
@@ -215,16 +227,24 @@ class _VerseSelectionPanelState extends ConsumerState<VerseSelectionPanel> {
                 ],
               ),
               const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final c in HighlightColor.values)
-                    _ColorSwatch(
-                      color: c,
-                      isSelected: c == current,
-                      onTap: () => widget.onColor(c),
+              LayoutBuilder(
+                builder: (context, row) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: row.maxWidth),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final c in offered)
+                          _ColorSwatch(
+                            color: c,
+                            isSelected: c == current,
+                            onTap: () => widget.onColor(c),
+                          ),
+                      ],
                     ),
-                ],
+                  ),
+                ),
               ),
               if (touched.isNotEmpty)
                 Align(
@@ -270,6 +290,7 @@ class _VerseSelectionPanelState extends ConsumerState<VerseSelectionPanel> {
                 ),
               ],
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (!_showNoteField)
                     Expanded(
@@ -293,6 +314,13 @@ class _VerseSelectionPanelState extends ConsumerState<VerseSelectionPanel> {
                       icon: Icons.edit_note,
                       label: t.addToNotes,
                       onTap: widget.onAddToNotes,
+                    ),
+                  ),
+                  Expanded(
+                    child: _PanelAction(
+                      icon: Icons.playlist_add,
+                      label: t.addToList,
+                      onTap: widget.onAddToList,
                     ),
                   ),
                 ],
@@ -659,7 +687,7 @@ class _ColorSwatch extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: '${color.label} highlight'
+      label: '${l10n(context).highlightSwatch(highlightColorLabel(context, color))}'
           '${isSelected ? ", selected" : ""}',
       child: GestureDetector(
       onTap: onTap,

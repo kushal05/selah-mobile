@@ -3,6 +3,7 @@
 
 import 'package:notify/features/bible/presentation/widgets/add_verse_to_note_sheet.dart';
 import 'package:notify/features/bible/presentation/providers/bible_reader_preferences.dart';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -11,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:notify/core/database/sync_database.dart';
@@ -28,6 +30,10 @@ import 'package:notify/features/bible/presentation/screens/bible_chapter_screen.
 import 'package:notify/features/bible/presentation/widgets/chapter_verse_list.dart';
 import 'package:notify/features/bible/presentation/widgets/flowing_chapter_text.dart';
 import 'package:notify/features/bible/presentation/widgets/verse_selection_panel.dart';
+import 'package:notify/features/reading_plans/domain/plan_schedule.dart';
+import 'package:notify/features/reading_plans/domain/plan_state.dart';
+import 'package:notify/features/reading_plans/presentation/providers/reading_plan_providers.dart';
+import 'package:notify/features/verse_lists/presentation/providers/verse_list_providers.dart';
 import 'package:notify/l10n/app_localizations.dart';
 
 class _FakeRepo implements BibleRepository {
@@ -58,8 +64,8 @@ List<BibleVerseEntity> _verses(String version, [int count = 8]) => [
 
 /// The paragraph that holds the verses (the chapter title and verse numbers are
 /// separate pieces of text).
-Finder _paragraph() => find.byWidgetPredicate(
-    (w) => w is RichText && w.text.toPlainText().contains('Words of verse 1.'));
+Finder _paragraph([int verse = 1]) => find.byWidgetPredicate((w) =>
+    w is RichText && w.text.toPlainText().contains('Words of verse $verse.'));
 
 void main() {
   late SyncDatabase db;
@@ -88,6 +94,7 @@ void main() {
       bibleBooksProvider.overrideWithValue([]),
       bibleParagraphDataProvider.overrideWith((ref) async => paragraphs),
       chapterVerseTagsProvider.overrideWith((ref, p) => <int, Set<String>>{}),
+      todayProvider.overrideWithValue(20270301),
     ]);
   }
 
@@ -105,24 +112,33 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     int? scrollToVerse,
+    PlanReadingRef? planReading,
     Size size = const Size(402, 874),
     ThemeData? theme,
   }) async {
     tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        theme: theme ?? AppTheme.light(),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: BibleChapterScreen(
+    final router = GoRouter(routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => BibleChapterScreen(
           bookId: 1,
           chapter: 1,
           initialTranslation: 'KJV',
           scrollToVerse: scrollToVerse,
+          planReading: planReading,
         ),
+      ),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        theme: theme ?? AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
       ),
     ));
     await settle(tester);
@@ -131,7 +147,7 @@ void main() {
   /// Taps verse [n] on its own words (the middle of the paragraph's box can
   /// fall in the blank end of its last line).
   Future<void> tapVerse(WidgetTester tester, int n) async {
-    final render = tester.renderObject<RenderParagraph>(_paragraph());
+    final render = tester.renderObject<RenderParagraph>(_paragraph(n));
     final text = render.text.toPlainText();
     final at = text.indexOf('Words of verse $n.');
     final boxes = render.getBoxesForSelection(
@@ -157,6 +173,221 @@ void main() {
 
   TextSpan verseSpan(WidgetTester tester, int n) =>
       spans(tester).firstWhere((s) => s.text == 'Words of verse $n. ');
+
+  testWidgets('a plan reading: marked at the end of the chapter, then the next',
+      (tester) async {
+    await build();
+    final id = (await tester.runAsync(() =>
+        container.read(readingPlanRepositoryProvider).start(
+              title: 'Genesis',
+              schedule: const PlanSchedule([
+                [(bookId: 1, chapter: 1), (bookId: 1, chapter: 2)],
+              ]),
+              startDay: 20270301,
+            )))!;
+    await pump(tester, planReading: (planId: id, key: (day: 1, index: 0)));
+    await settle(tester);
+    // Below the last verse, and reachable above the arrows.
+    final mark = find.text('Mark as read');
+    expect(tester.getTopLeft(mark).dy,
+        greaterThan(tester.getBottomLeft(_paragraph()).dy));
+
+    // Comparing shows it too.
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare versions'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(mark, 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ChapterVerseList),
+                matching: find.byType(Scrollable))
+            .first);
+    await tester.ensureVisible(mark);
+    await tester.pumpAndSettle();
+    await tester.tap(mark);
+    await settle(tester);
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 500)); // see _new
+    await tester.tap(find.text('Next: Genesis 2'));
+    await settle(tester);
+    expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text(' 2')),
+        findsOneWidget);
+
+    // Reading on past the plan's chapter leaves the button behind.
+    // Looked for at the very end: the list builds only what is on screen.
+    Future<void> toEnd() async {
+      await tester.drag(find.byType(ChapterVerseList), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+    }
+
+    await toEnd();
+    expect(mark, findsOneWidget);
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await settle(tester);
+    await toEnd();
+    expect(mark, findsNothing);
+  });
+
+  testWidgets('the arrows lead through the plan day as the button does',
+      (tester) async {
+    await build();
+    final id = (await tester.runAsync(() =>
+        container.read(readingPlanRepositoryProvider).start(
+              title: 'Genesis',
+              schedule: const PlanSchedule([
+                [(bookId: 1, chapter: 1), (bookId: 1, chapter: 2)],
+              ]),
+              startDay: 20270301,
+            )))!;
+    await pump(tester, planReading: (planId: id, key: (day: 1, index: 0)));
+    await settle(tester);
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 500)); // see _new
+    await tester.tap(find.text('Mark as read'));
+    await settle(tester);
+    await settle(tester);
+    final read = await tester.runAsync(() =>
+        container.read(readingPlanRepositoryProvider).watchRead().first);
+    expect(read![id], {(day: 1, index: 1)});
+    expect(find.text('Next: Genesis 1'), findsOneWidget);
+  });
+
+  testWidgets('following another link opens it over the open chapter',
+      (tester) async {
+    await build();
+    final router = GoRouter(
+        initialLocation: '/c?bookId=1&chapter=1&verse=2',
+        routes: [
+          GoRoute(
+              path: '/c',
+              builder: (_, s) => BibleChapterScreen.fromLink(s.uri)),
+        ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(
+        theme: AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        routerConfig: router,
+      ),
+    ));
+    await settle(tester);
+    Finder title(String text) =>
+        find.descendant(of: find.byType(AppBar), matching: find.text(text));
+    expect(title(' 1'), findsOneWidget);
+    router.go('/c?bookId=1&chapter=3&verse=4');
+    await settle(tester);
+    expect(title(' 3'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('the panel stays below the top bar with the keyboard up',
+      (tester) async {
+    await build();
+    await pump(tester, size: const Size(360, 640));
+    await tapVerse(tester, 1);
+    await tester.tap(find.text('Add note'));
+    await settle(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260 * 3);
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(find.byType(VerseSelectionPanel));
+    final bar = tester.getRect(find.byType(AppBar));
+    expect(panel.top, greaterThanOrEqualTo(bar.bottom));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('highlights that failed to load can be tried again',
+      (tester) async {
+    await build();
+    var reads = 0;
+    final c = ProviderContainer(parent: container, overrides: [
+      chapterHighlightsProvider.overrideWith((ref, p) {
+        reads++;
+        return Stream.error(Exception('x'));
+      }),
+    ]);
+    addTearDown(c.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const BibleChapterScreen(
+            bookId: 1, chapter: 1, initialTranslation: 'KJV'),
+      ),
+    ));
+    await settle(tester);
+    final before = reads;
+    await tester.tap(find.text('Retry')); // fails if the page covers it
+    await settle(tester);
+    expect(reads, greaterThan(before));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('the page above the panel still takes taps', (tester) async {
+    await build();
+    await pump(tester);
+    await tapVerse(tester, 1);
+    await tapVerse(tester, 2);
+    expect(find.text('Genesis 1:1–2'), findsOneWidget);
+  });
+
+  testWidgets('history has the opening verse for its own chapter only',
+      (tester) async {
+    await build();
+    await pump(tester, scrollToVerse: 5);
+    await tester.tap(find.byIcon(Icons.chevron_right));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 3));
+    final rows = (await tester
+        .runAsync(() => db.select(db.bibleReferenceHistory).get()))!;
+    expect({for (final r in rows) r.chapter: r.verseStart}, {1: 5, 2: null});
+  });
+
+  testWidgets('a verse added to a list is named after the version it is from',
+      (tester) async {
+    await build();
+    // KJV leads but lacks verse 3, which NIV has.
+    container.updateOverrides([
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      syncDatabaseProvider.overrideWithValue(db),
+      currentUserIdProvider.overrideWith((ref) => 'user-1'),
+      deviceIdProvider.overrideWith((ref) => 'device-1'),
+      bibleRepositoryProvider.overrideWithValue(_FakeRepo()),
+      bibleTranslationsProvider.overrideWithValue(['KJV', 'NIV']),
+      bibleVersesProvider.overrideWith(
+          (ref, p) => _verses(p.translation, p.translation == 'NIV' ? 3 : 2)),
+      bibleChaptersProvider.overrideWith((ref, p) => [1, 2, 3]),
+      bibleBooksProvider.overrideWithValue([]),
+      bibleParagraphDataProvider
+          .overrideWith((ref) async => BibleParagraphData.empty),
+      chapterVerseTagsProvider.overrideWith((ref, p) => <int, Set<String>>{}),
+      todayProvider.overrideWithValue(20270301),
+    ]);
+    final lists = container.read(verseListRepositoryProvider);
+    final id = (await tester.runAsync(() => lists.createList('Mine')))!;
+    await pump(tester);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare versions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Words of verse 3.'));
+    await settle(tester);
+    await tester.tap(find.text('Add to list'));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mine'));
+    await settle(tester);
+    await settle(tester);
+    final item = (await tester.runAsync(() => lists.getItems(id)))!.single;
+    expect((item.content, item.translation), ('Words of verse 3.', 'NIV'));
+  });
 
   testWidgets('the chapter is set as one page of text, with no second title',
       (tester) async {
@@ -186,14 +417,17 @@ void main() {
         paragraphs: BibleParagraphData.parse('{"1":{"1":[3,6]}}'));
     await pump(tester);
 
-    final text = tester
-        .renderObject<RenderParagraph>(_paragraph())
-        .text
-        .toPlainText();
-    // Two breaks, each a line end plus a short gap line.
-    expect(text.split('\n').length, 1 + 2 * 2);
-    final parts = text.split('\n\n');
+    // Two breaks: three texts, one under the other.
+    final blocks = tester
+        .renderObjectList<RenderParagraph>(find.byWidgetPredicate((w) =>
+            w is RichText && w.text.toPlainText().contains('Words of verse')))
+        .toList();
+    final parts = [for (final b in blocks) b.text.toPlainText()];
     expect(parts.length, 3);
+    for (var i = 1; i < blocks.length; i++) {
+      expect(blocks[i].localToGlobal(Offset.zero).dy,
+          greaterThan(blocks[i - 1].localToGlobal(Offset(0, blocks[i - 1].size.height)).dy));
+    }
     expect(parts[0], allOf(contains('Words of verse 2.'), isNot(contains('Words of verse 3.'))));
     expect(parts[1], allOf(contains('Words of verse 3.'), contains('Words of verse 5.'), isNot(contains('Words of verse 6.'))));
     expect(parts[2], contains('Words of verse 8.'));
@@ -591,5 +825,121 @@ void main() {
         Theme.of(tester.element(find.byType(AddVerseToNoteSheet)));
     expect(sheetTheme.colorScheme.surfaceContainerHigh,
         ReaderTheme.sepia.raised);
+  });
+
+  testWidgets('a rebuild that changes nothing does not lay the text out again',
+      (tester) async {
+    await build();
+    await tester.runAsync(() => container
+        .read(bibleVerseNoteRepositoryProvider)
+        .addNote(bookId: 1, chapter: 1, verse: 3, content: 'n'));
+    await pump(tester);
+    final render = tester.renderObject<RenderParagraph>(_paragraph());
+    expect(find.byIcon(Icons.sticky_note_2_outlined), findsOneWidget);
+
+    tester.element(find.byType(FlowingChapterText)).markNeedsBuild();
+    await tester.pump(Duration.zero, EnginePhase.build);
+    expect(render.debugNeedsLayout, isFalse,
+        reason: 'the embedded numbers and markers must be the same objects');
+    await tester.pump();
+  });
+
+  testWidgets('selecting a verse leaves the other paragraphs alone, and tells '
+      'the screen reader', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await build(paragraphs: BibleParagraphData.parse('{"1":{"1":[5]}}'));
+    await pump(tester);
+    bool selected(int n) => tester
+        .getSemantics(find.bySemanticsLabel('Verse $n'))
+        .flagsCollection
+        .isSelected
+        .toBoolOrNull() ?? false;
+    expect(selected(6), isFalse);
+
+    final render = tester.renderObject<RenderParagraph>(_paragraph(6));
+    final other = tester.renderObject<RenderParagraph>(_paragraph(1));
+    await tester.tapAt(render.localToGlobal(render
+        .getBoxesForSelection(TextSelection(
+            baseOffset: render.text.toPlainText().indexOf('Words of verse 6.') + 2,
+            extentOffset: render.text.toPlainText().indexOf('Words of verse 6.') + 8))
+        .first
+        .toRect()
+        .center));
+    await tester.pump(Duration.zero, EnginePhase.build);
+    expect(render.debugNeedsPaint, isTrue);
+    expect(other.debugNeedsPaint, isFalse);
+    expect(other.debugNeedsLayout, isFalse);
+    await settle(tester);
+    expect(selected(6), isTrue);
+    expect(selected(5), isFalse);
+    semantics.dispose();
+  });
+
+  testWidgets('opening at a verse in a later paragraph scrolls to it',
+      (tester) async {
+    await build(
+        verseCount: 80,
+        paragraphs: BibleParagraphData.parse('{"1":{"1":[20,40,55]}}'));
+    // Already read, as it is for every chapter after the first.
+    await tester.runAsync(
+        () => container.read(bibleParagraphDataProvider.future));
+    await pump(tester, scrollToVerse: 60);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final render = tester.renderObject<RenderParagraph>(_paragraph(60));
+    final at = render.text.toPlainText().indexOf('Words of verse 60.');
+    final y = render
+        .localToGlobal(render
+            .getBoxesForSelection(
+                TextSelection(baseOffset: at, extentOffset: at + 5))
+            .first
+            .toRect()
+            .topLeft)
+        .dy;
+    expect(y, inInclusiveRange(100, 500));
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('opening at a verse waits for the Bible and its paragraphs',
+      (tester) async {
+    await build();
+    final open = StateProvider((ref) => false);
+    final paragraphs = Completer<BibleParagraphData>();
+    container.updateOverrides([
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      syncDatabaseProvider.overrideWithValue(db),
+      currentUserIdProvider.overrideWith((ref) => 'user-1'),
+      deviceIdProvider.overrideWith((ref) => 'device-1'),
+      bibleRepositoryProvider.overrideWithValue(_FakeRepo()),
+      bibleTranslationsProvider.overrideWithValue(['KJV', 'NIV']),
+      bibleVersesProvider.overrideWith((ref, p) =>
+          ref.watch(open) ? _verses(p.translation, 80) : const []),
+      bibleChaptersProvider.overrideWith((ref, p) => [1, 2, 3]),
+      bibleBooksProvider.overrideWithValue([]),
+      bibleParagraphDataProvider.overrideWith((ref) => paragraphs.future),
+      chapterVerseTagsProvider.overrideWith((ref, p) => <int, Set<String>>{}),
+      todayProvider.overrideWithValue(20270301),
+    ]);
+    await pump(tester, scrollToVerse: 60);
+    await tester.pump(const Duration(seconds: 1));
+    container.read(open.notifier).state = true;
+    await tester.pump(const Duration(seconds: 1));
+    paragraphs.complete(BibleParagraphData.parse('{"1":{"1":[20,40,55]}}'));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final render = tester.renderObject<RenderParagraph>(_paragraph(60));
+    final at = render.text.toPlainText().indexOf('Words of verse 60.');
+    final y = render
+        .localToGlobal(render
+            .getBoxesForSelection(
+                TextSelection(baseOffset: at, extentOffset: at + 5))
+            .first
+            .toRect()
+            .topLeft)
+        .dy;
+    expect(y, inInclusiveRange(100, 500));
+    await tester.pump(const Duration(seconds: 3));
   });
 }

@@ -9,6 +9,8 @@ import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/tutorial/sequences/app_tutorial_sequences.dart';
 import '../../../../core/tutorial/tutorial_controller.dart';
 import '../../../../core/tutorial/tutorial_providers.dart';
+import '../../../reading_plans/presentation/providers/reading_plan_providers.dart';
+import '../../../reading_plans/presentation/widgets/todays_reading_card.dart';
 import '../widgets/daily_focus_card.dart';
 import '../widgets/daily_habits_widget.dart';
 import '../widgets/overview_grid.dart';
@@ -58,7 +60,11 @@ class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
 
     final now = DateTime.now();
     final profileAsync = ref.watch(currentUserProfileProvider);
-    final firstName = profileAsync.valueOrNull?.displayName.split(' ').firstOrNull ?? '';
+    // While this user's profile loads, or cannot be, the value is the last one's.
+    final profile = profileAsync.valueOrNull;
+    final firstName = profile?.userId == ref.watch(accountProvider)
+        ? profile?.displayName.split(' ').firstOrNull ?? ''
+        : '';
     final greeting = _getGreeting(now);
     final personalGreeting =
         firstName.isNotEmpty ? '$greeting, $firstName' : greeting;
@@ -124,6 +130,7 @@ class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
   static const _defaultSections = [
     'dailyFocus',
     'dailyHabits',
+    'readingPlans',
     'quickActions',
     'overview',
   ];
@@ -159,6 +166,11 @@ class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
         return DailyFocusCard(key: tutorialKey(TutorialKeyId.dailyFocusCard));
       case 'dailyHabits':
         return const DailyHabitsWidget();
+      case 'readingPlans':
+        // Left out, gap and all, until there is a plan to follow.
+        return ref.watch(activePlansProvider).isEmpty
+            ? null
+            : const TodaysReadingCard();
       case 'quickActions':
         return QuickActionsRow(key: tutorialKey(TutorialKeyId.quickActionsRow));
       case 'overview':

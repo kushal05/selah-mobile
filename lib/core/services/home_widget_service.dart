@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import 'package:home_widget/home_widget.dart';
 
+import '../navigation/external_links.dart';
+import '../navigation/routes.dart';
+
 /// iOS App Group identifier. MUST match the App Group capability configured on
 /// the Runner target and the WidgetKit extension target (see
 /// `ios/SelahWidget/README_SETUP.md`). Ignored on Android.
@@ -59,11 +62,10 @@ class HomeWidgetService {
   }
 
   void _handleUri(Uri uri) {
-    final path = widgetUriToAppPath(uri);
-    if (path != null) {
-      debugPrint('HomeWidgetService: navigating to $path');
-      _router.go(path);
-    }
+    final path = ExternalLinks.open(uri, toRouter: false);
+    if (path == null) return;
+    debugPrint('HomeWidgetService: navigating to $path');
+    _router.go(path);
   }
 
   /// Maps a `selah://widget/...` URI (emitted by a tapped widget) to an in-app
@@ -77,6 +79,8 @@ class HomeWidgetService {
   ///   `selah://widget/log-prayer?id=<id>` → `/prayers/today?log=<id>`
   ///   `selah://widget/pray-today`     → `/prayers/today`
   ///   `selah://widget/songs`          → `/songs`
+  ///   `selah://widget/verse?book=&chapter=&verse=&version=` → that chapter
+  ///   `selah://widget/verse-lists`    → `/bible/lists`
   ///
   /// Also used by the GoRouter redirect, since Flutter's platform deep-link
   /// handling can forward the raw widget URI to the router directly.
@@ -118,6 +122,20 @@ class HomeWidgetService {
         return '/prayers/today';
       case 'songs':
         return '/songs';
+      case 'verse':
+        final book = int.tryParse(uri.queryParameters['book'] ?? '');
+        final chapter = int.tryParse(uri.queryParameters['chapter'] ?? '');
+        if (book == null || chapter == null) return Routes.verseLists;
+        final verse = int.tryParse(uri.queryParameters['verse'] ?? '');
+        return Uri(path: Routes.bibleChapter, queryParameters: {
+          'bookId': '$book',
+          'chapter': '$chapter',
+          if (uri.queryParameters['version'] case final version?)
+            'translation': version,
+          if (verse != null) 'verse': '$verse',
+        }).toString();
+      case 'verse-lists':
+        return Routes.verseLists;
       default:
         return null;
     }

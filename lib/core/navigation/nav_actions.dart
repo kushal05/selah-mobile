@@ -1,6 +1,19 @@
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import 'routes.dart';
+
+/// Tells, later, whether the screen of [context] is still the one showing: for
+/// moving on after a save without replacing where the user went meanwhile.
+///
+/// The route alone cannot say so. It stays the current one of its own tab while
+/// another tab is showing.
+bool Function() whileHere(BuildContext context) {
+  final router = GoRouter.of(context);
+  final route = ModalRoute.of(context);
+  final at = router.state.uri;
+  return () => (route?.isCurrent ?? false) && router.state.uri == at;
+}
 
 /// Strongly-typed navigation actions
 /// Keeps navigation logic out of widgets

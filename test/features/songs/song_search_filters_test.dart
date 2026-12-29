@@ -34,6 +34,7 @@ import 'package:notify/features/songs/presentation/screens/song_search_screen.da
 import 'package:notify/features/songs/presentation/widgets/song_filter_dialog.dart';
 import 'package:notify/l10n/l10n.dart';
 import 'package:notify/shared/widgets/filter_pill.dart';
+import 'package:notify/shared/widgets/selectable_chip.dart';
 
 // ── fakes ────────────────────────────────────────────────────────────────────
 
@@ -213,11 +214,13 @@ Finder _button(_Cat c) => find.descendant(
           w is FilterPill && w.trailingIcon != null && w.icon == _catIcon[c]),
     );
 
-/// A choice, by its label, among those showing.
+/// A choice, by its label, among those showing. Tags are the chips of the
+/// shared tag picker; every other kind is pills.
 Finder _option(String label) => find.descendant(
       of: find.byType(SongFilterDialog),
       matching: find.byWidgetPredicate((w) =>
-          w is FilterPill && w.trailingIcon == null && w.label == label),
+          (w is FilterPill && w.trailingIcon == null && w.label == label) ||
+          (w is SelectableChip && w.label == label)),
     );
 
 /// The labels of every choice showing, in order.
@@ -491,7 +494,7 @@ void main() {
       await _openDialog(tester);
       expect(tester.widget<FilterPill>(_button(_Cat.tags)).selected, isFalse);
       await _openCategory(tester, _Cat.tags);
-      expect(tester.widget<FilterPill>(_option('Worship')).selected, isFalse);
+      expect(tester.widget<SelectableChip>(_option('Worship')).isSelected, isFalse);
     });
 
     testWidgets('a slow typed search cannot overwrite applied filters',
@@ -665,7 +668,7 @@ void main() {
       expect(tester.widget<FilterPill>(_button(_Cat.tags)).count, 1);
       // …and the choice is ticked when it is.
       await _openCategory(tester, _Cat.tags);
-      expect(tester.widget<FilterPill>(_option('Hymn')).selected, isTrue);
+      expect(tester.widget<SelectableChip>(_option('Hymn')).isSelected, isTrue);
     });
   });
 

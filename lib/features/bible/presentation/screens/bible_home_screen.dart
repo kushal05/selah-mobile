@@ -48,8 +48,9 @@ class _BibleHomeScreenState extends ConsumerState<BibleHomeScreen> {
     '3 John': '3Jo', 'Jude': 'Jud', 'Revelation': 'Rev',
   };
 
-  void _onChapterTap(int bookId, int chapter) {
-    final translation = ref.read(defaultBibleVersionProvider);
+  Future<void> _onChapterTap(int bookId, int chapter) async {
+    final translation = await loadDefaultBibleVersion(ref.read);
+    if (!mounted) return;
     // push, not go: opening a chapter is going *into* something, and go
     // replaces the stack so the reader had no way back to the book list.
     context.push(
@@ -66,6 +67,8 @@ class _BibleHomeScreenState extends ConsumerState<BibleHomeScreen> {
     final otBooks = ref.watch(bibleOldTestamentBooksProvider);
     final ntBooks = ref.watch(bibleNewTestamentBooksProvider);
     final dbOpen = ref.watch(bibleDatabaseServiceProvider).isOpen;
+    // Starts reading the default version now, so it is known by the first tap.
+    ref.watch(defaultBibleVersionProvider);
 
     final theme = parentTheme.copyWith(
       colorScheme: parentTheme.colorScheme.copyWith(
@@ -92,21 +95,36 @@ class _BibleHomeScreenState extends ConsumerState<BibleHomeScreen> {
             ),
           ),
           actions: [
-            if (dbOpen)
-              IconButton(
-                icon: const Icon(Icons.download_for_offline_outlined),
-                tooltip: l10n(context).manageBibleVersions,
-                onPressed: () => context.push(Routes.bibleVersions),
-              ),
             IconButton(
-              icon: const Icon(Icons.history),
-              tooltip: l10n(context).readingHistory,
-              onPressed: () => context.push(Routes.bibleHistory),
+              icon: const Icon(Icons.event_available_outlined),
+              tooltip: l10n(context).readingPlans,
+              onPressed: () => context.push(Routes.readingPlans),
+            ),
+            IconButton(
+              icon: const Icon(Icons.format_list_bulleted),
+              tooltip: l10n(context).verseLists,
+              onPressed: () => context.push(Routes.verseLists),
             ),
             IconButton(
               icon: const Icon(Icons.search),
               tooltip: l10n(context).searchBible,
               onPressed: () => context.push(Routes.bibleSearch),
+            ),
+            // In a menu: more icons than these cut the title off at 320dp.
+            PopupMenuButton<String>(
+              tooltip: l10n(context).moreOptions,
+              onSelected: (route) => context.push(route),
+              itemBuilder: (menu) => [
+                PopupMenuItem(
+                  value: Routes.bibleHistory,
+                  child: Text(l10n(menu).readingHistory),
+                ),
+                if (dbOpen)
+                  PopupMenuItem(
+                    value: Routes.bibleVersions,
+                    child: Text(l10n(menu).manageBibleVersions),
+                  ),
+              ],
             ),
           ],
         ),

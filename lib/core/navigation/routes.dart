@@ -25,6 +25,8 @@ abstract class Routes {
   static const notificationSettings = '/home/settings/notifications';
   static const changelog = '/home/settings/changelog';
   static const bibleVersions = '/home/settings/bible-versions';
+  static const highlightColors = '/home/settings/highlight-colors';
+  static const lockScreenVerses = '/home/settings/lock-screen-verses';
 
   /* ───────────── Search ───────────── */
   static const search = '/search';
@@ -34,6 +36,15 @@ abstract class Routes {
   static const bibleChapter = '/bible/chapter';
   static const bibleHistory = '/bible/history';
   static const bibleSearch = '/bible-search';
+  static const verseLists = '/bible/lists';
+  static String verseListFor(String id) => '/bible/lists/$id';
+  static const readingPlans = '/bible/plans';
+
+  /// Start a plan: a ready-made one by its key, else one of your own.
+  static String readingPlanNew([String? template]) =>
+      '/bible/plans/new${template == null ? '' : '?template=$template'}';
+  static String readingPlanFor(String id) => '/bible/plans/$id';
+  static String readingPlanCompleteFor(String id) => '/bible/plans/$id/complete';
 
   /* ───────────── Notes ───────────── */
   static const notesHome = '/notes';
@@ -204,4 +215,16 @@ abstract class Routes {
 
   /// @deprecated Use socialGroupMembers instead
   static const groupMembers = '/groups/:groupId/members';
+
+  /// [path] as a new link each time it is followed. The reader keeps its place
+  /// for a link it already has open, so following one again after moving to
+  /// another chapter would otherwise do nothing.
+  static String freshLink(String path) {
+    final to = Uri.parse(path);
+    if (to.path != bibleChapter) return path;
+    return to.replace(queryParameters: {
+      ...to.queryParameters,
+      'tap': '${DateTime.now().microsecondsSinceEpoch}',
+    }).toString();
+  }
 }

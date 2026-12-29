@@ -129,6 +129,7 @@ class BibleBooks {
     'prov': 'Proverbs',
     'eccl': 'Ecclesiastes',
     'song': 'Song of Solomon',
+    'song of songs': 'Song of Solomon',
     'isa': 'Isaiah',
     'jer': 'Jeremiah',
     'lam': 'Lamentations',

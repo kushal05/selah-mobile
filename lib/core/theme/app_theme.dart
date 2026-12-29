@@ -349,6 +349,9 @@ class AppTheme {
         0.0722 * channel(c.b * 255);
   }
 
+  /// WCAG contrast ratio between two opaque colours, 1 to 21.
+  static double contrastRatio(Color a, Color b) => _contrast(a, b);
+
   static double _contrast(Color a, Color b) {
     final la = _relativeLuminance(a);
     final lb = _relativeLuminance(b);

@@ -97,7 +97,16 @@ List<_EntityCategory> _entityCategories(AppLocalizations s) => [
   _EntityCategory(
     label: s.navBible,
     icon: Icons.menu_book_outlined,
-    keys: ['bible_highlight', 'bible_reference_history'],
+    keys: [
+      'bible_highlight',
+      'bible_verse_note',
+      'bible_reference_history',
+      'highlight_palette',
+      'verse_list',
+      'verse_list_item',
+      'reading_plan',
+      'reading_plan_progress',
+    ],
   ),
   _EntityCategory(
     label: s.habits,

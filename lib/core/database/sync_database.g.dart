@@ -3715,6 +3715,17 @@ class $SyncStateTable extends SyncState
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _backfillTypesMeta = const VerificationMeta(
+    'backfillTypes',
+  );
+  @override
+  late final GeneratedColumn<String> backfillTypes = GeneratedColumn<String>(
+    'backfill_types',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _syncStatusMeta = const VerificationMeta(
     'syncStatus',
   );
@@ -3778,6 +3789,7 @@ class $SyncStateTable extends SyncState
     lastPushTimestamp,
     lastPullTimestamp,
     lastRemoteCursor,
+    backfillTypes,
     syncStatus,
     lastError,
     consecutiveFailures,
@@ -3823,6 +3835,15 @@ class $SyncStateTable extends SyncState
         lastRemoteCursor.isAcceptableOrUnknown(
           data['last_remote_cursor']!,
           _lastRemoteCursorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('backfill_types')) {
+      context.handle(
+        _backfillTypesMeta,
+        backfillTypes.isAcceptableOrUnknown(
+          data['backfill_types']!,
+          _backfillTypesMeta,
         ),
       );
     }
@@ -3890,6 +3911,10 @@ class $SyncStateTable extends SyncState
         DriftSqlType.string,
         data['${effectivePrefix}last_remote_cursor'],
       ),
+      backfillTypes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}backfill_types'],
+      ),
       syncStatus: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}sync_status'],
@@ -3933,6 +3958,10 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
   /// Opaque string - don't parse or modify
   final String? lastRemoteCursor;
 
+  /// Entity types to fetch once from the start, comma separated: ones an older
+  /// build skipped while its cursor moved past them. Null when there are none.
+  final String? backfillTypes;
+
   /// Current sync status (idle, pushing, pulling, error, offline)
   final String syncStatus;
 
@@ -3953,6 +3982,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
     this.lastPushTimestamp,
     this.lastPullTimestamp,
     this.lastRemoteCursor,
+    this.backfillTypes,
     required this.syncStatus,
     this.lastError,
     required this.consecutiveFailures,
@@ -3971,6 +4001,9 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
     }
     if (!nullToAbsent || lastRemoteCursor != null) {
       map['last_remote_cursor'] = Variable<String>(lastRemoteCursor);
+    }
+    if (!nullToAbsent || backfillTypes != null) {
+      map['backfill_types'] = Variable<String>(backfillTypes);
     }
     map['sync_status'] = Variable<String>(syncStatus);
     if (!nullToAbsent || lastError != null) {
@@ -3996,6 +4029,9 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
       lastRemoteCursor: lastRemoteCursor == null && nullToAbsent
           ? const Value.absent()
           : Value(lastRemoteCursor),
+      backfillTypes: backfillTypes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(backfillTypes),
       syncStatus: Value(syncStatus),
       lastError: lastError == null && nullToAbsent
           ? const Value.absent()
@@ -4018,6 +4054,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
       lastPushTimestamp: serializer.fromJson<int?>(json['lastPushTimestamp']),
       lastPullTimestamp: serializer.fromJson<int?>(json['lastPullTimestamp']),
       lastRemoteCursor: serializer.fromJson<String?>(json['lastRemoteCursor']),
+      backfillTypes: serializer.fromJson<String?>(json['backfillTypes']),
       syncStatus: serializer.fromJson<String>(json['syncStatus']),
       lastError: serializer.fromJson<String?>(json['lastError']),
       consecutiveFailures: serializer.fromJson<int>(
@@ -4035,6 +4072,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
       'lastPushTimestamp': serializer.toJson<int?>(lastPushTimestamp),
       'lastPullTimestamp': serializer.toJson<int?>(lastPullTimestamp),
       'lastRemoteCursor': serializer.toJson<String?>(lastRemoteCursor),
+      'backfillTypes': serializer.toJson<String?>(backfillTypes),
       'syncStatus': serializer.toJson<String>(syncStatus),
       'lastError': serializer.toJson<String?>(lastError),
       'consecutiveFailures': serializer.toJson<int>(consecutiveFailures),
@@ -4048,6 +4086,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
     Value<int?> lastPushTimestamp = const Value.absent(),
     Value<int?> lastPullTimestamp = const Value.absent(),
     Value<String?> lastRemoteCursor = const Value.absent(),
+    Value<String?> backfillTypes = const Value.absent(),
     String? syncStatus,
     Value<String?> lastError = const Value.absent(),
     int? consecutiveFailures,
@@ -4064,6 +4103,9 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
     lastRemoteCursor: lastRemoteCursor.present
         ? lastRemoteCursor.value
         : this.lastRemoteCursor,
+    backfillTypes: backfillTypes.present
+        ? backfillTypes.value
+        : this.backfillTypes,
     syncStatus: syncStatus ?? this.syncStatus,
     lastError: lastError.present ? lastError.value : this.lastError,
     consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
@@ -4084,6 +4126,9 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
       lastRemoteCursor: data.lastRemoteCursor.present
           ? data.lastRemoteCursor.value
           : this.lastRemoteCursor,
+      backfillTypes: data.backfillTypes.present
+          ? data.backfillTypes.value
+          : this.backfillTypes,
       syncStatus: data.syncStatus.present
           ? data.syncStatus.value
           : this.syncStatus,
@@ -4107,6 +4152,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
           ..write('lastPushTimestamp: $lastPushTimestamp, ')
           ..write('lastPullTimestamp: $lastPullTimestamp, ')
           ..write('lastRemoteCursor: $lastRemoteCursor, ')
+          ..write('backfillTypes: $backfillTypes, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('lastError: $lastError, ')
           ..write('consecutiveFailures: $consecutiveFailures, ')
@@ -4122,6 +4168,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
     lastPushTimestamp,
     lastPullTimestamp,
     lastRemoteCursor,
+    backfillTypes,
     syncStatus,
     lastError,
     consecutiveFailures,
@@ -4136,6 +4183,7 @@ class SyncStateData extends DataClass implements Insertable<SyncStateData> {
           other.lastPushTimestamp == this.lastPushTimestamp &&
           other.lastPullTimestamp == this.lastPullTimestamp &&
           other.lastRemoteCursor == this.lastRemoteCursor &&
+          other.backfillTypes == this.backfillTypes &&
           other.syncStatus == this.syncStatus &&
           other.lastError == this.lastError &&
           other.consecutiveFailures == this.consecutiveFailures &&
@@ -4148,6 +4196,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
   final Value<int?> lastPushTimestamp;
   final Value<int?> lastPullTimestamp;
   final Value<String?> lastRemoteCursor;
+  final Value<String?> backfillTypes;
   final Value<String> syncStatus;
   final Value<String?> lastError;
   final Value<int> consecutiveFailures;
@@ -4158,6 +4207,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
     this.lastPushTimestamp = const Value.absent(),
     this.lastPullTimestamp = const Value.absent(),
     this.lastRemoteCursor = const Value.absent(),
+    this.backfillTypes = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.lastError = const Value.absent(),
     this.consecutiveFailures = const Value.absent(),
@@ -4169,6 +4219,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
     this.lastPushTimestamp = const Value.absent(),
     this.lastPullTimestamp = const Value.absent(),
     this.lastRemoteCursor = const Value.absent(),
+    this.backfillTypes = const Value.absent(),
     this.syncStatus = const Value.absent(),
     this.lastError = const Value.absent(),
     this.consecutiveFailures = const Value.absent(),
@@ -4180,6 +4231,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
     Expression<int>? lastPushTimestamp,
     Expression<int>? lastPullTimestamp,
     Expression<String>? lastRemoteCursor,
+    Expression<String>? backfillTypes,
     Expression<String>? syncStatus,
     Expression<String>? lastError,
     Expression<int>? consecutiveFailures,
@@ -4191,6 +4243,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
       if (lastPushTimestamp != null) 'last_push_timestamp': lastPushTimestamp,
       if (lastPullTimestamp != null) 'last_pull_timestamp': lastPullTimestamp,
       if (lastRemoteCursor != null) 'last_remote_cursor': lastRemoteCursor,
+      if (backfillTypes != null) 'backfill_types': backfillTypes,
       if (syncStatus != null) 'sync_status': syncStatus,
       if (lastError != null) 'last_error': lastError,
       if (consecutiveFailures != null)
@@ -4205,6 +4258,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
     Value<int?>? lastPushTimestamp,
     Value<int?>? lastPullTimestamp,
     Value<String?>? lastRemoteCursor,
+    Value<String?>? backfillTypes,
     Value<String>? syncStatus,
     Value<String?>? lastError,
     Value<int>? consecutiveFailures,
@@ -4216,6 +4270,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
       lastPushTimestamp: lastPushTimestamp ?? this.lastPushTimestamp,
       lastPullTimestamp: lastPullTimestamp ?? this.lastPullTimestamp,
       lastRemoteCursor: lastRemoteCursor ?? this.lastRemoteCursor,
+      backfillTypes: backfillTypes ?? this.backfillTypes,
       syncStatus: syncStatus ?? this.syncStatus,
       lastError: lastError ?? this.lastError,
       consecutiveFailures: consecutiveFailures ?? this.consecutiveFailures,
@@ -4238,6 +4293,9 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
     }
     if (lastRemoteCursor.present) {
       map['last_remote_cursor'] = Variable<String>(lastRemoteCursor.value);
+    }
+    if (backfillTypes.present) {
+      map['backfill_types'] = Variable<String>(backfillTypes.value);
     }
     if (syncStatus.present) {
       map['sync_status'] = Variable<String>(syncStatus.value);
@@ -4264,6 +4322,7 @@ class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
           ..write('lastPushTimestamp: $lastPushTimestamp, ')
           ..write('lastPullTimestamp: $lastPullTimestamp, ')
           ..write('lastRemoteCursor: $lastRemoteCursor, ')
+          ..write('backfillTypes: $backfillTypes, ')
           ..write('syncStatus: $syncStatus, ')
           ..write('lastError: $lastError, ')
           ..write('consecutiveFailures: $consecutiveFailures, ')
@@ -31529,6 +31588,3503 @@ class SyncSongFoldersCompanion extends UpdateCompanion<SyncSongFolder> {
   }
 }
 
+class $HighlightPalettesTable extends HighlightPalettes
+    with TableInfo<$HighlightPalettesTable, HighlightPalette> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $HighlightPalettesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _colorsMeta = const VerificationMeta('colors');
+  @override
+  late final GeneratedColumn<String> colors = GeneratedColumn<String>(
+    'colors',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _fieldUpdatedAtMeta = const VerificationMeta(
+    'fieldUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> fieldUpdatedAt = GeneratedColumn<String>(
+    'field_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<int> deleted = GeneratedColumn<int>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    colors,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'highlight_palettes';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<HighlightPalette> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('colors')) {
+      context.handle(
+        _colorsMeta,
+        colors.isAcceptableOrUnknown(data['colors']!, _colorsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_colorsMeta);
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('field_updated_at')) {
+      context.handle(
+        _fieldUpdatedAtMeta,
+        fieldUpdatedAt.isAcceptableOrUnknown(
+          data['field_updated_at']!,
+          _fieldUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  HighlightPalette map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return HighlightPalette(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      colors: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}colors'],
+      )!,
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      fieldUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field_updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $HighlightPalettesTable createAlias(String alias) {
+    return $HighlightPalettesTable(attachedDatabase, alias);
+  }
+}
+
+class HighlightPalette extends DataClass
+    implements Insertable<HighlightPalette> {
+  final String id;
+  final String userId;
+
+  /// JSON list, see `HighlightPalette.encode`.
+  final String colors;
+
+  /// Version for optimistic concurrency (starts at 1, increments on each update)
+  final int version;
+
+  /// When each field last changed (JSON, field to Unix ms), so edits to
+  /// different fields on two devices are both kept.
+  final String fieldUpdatedAt;
+
+  /// Soft delete flag (0 = active, 1 = deleted)
+  final int deleted;
+
+  /// When this row was created (Unix ms)
+  final int createdAt;
+
+  /// When this row was last modified (Unix ms)
+  final int updatedAt;
+  const HighlightPalette({
+    required this.id,
+    required this.userId,
+    required this.colors,
+    required this.version,
+    required this.fieldUpdatedAt,
+    required this.deleted,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    map['colors'] = Variable<String>(colors);
+    map['version'] = Variable<int>(version);
+    map['field_updated_at'] = Variable<String>(fieldUpdatedAt);
+    map['deleted'] = Variable<int>(deleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  HighlightPalettesCompanion toCompanion(bool nullToAbsent) {
+    return HighlightPalettesCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      colors: Value(colors),
+      version: Value(version),
+      fieldUpdatedAt: Value(fieldUpdatedAt),
+      deleted: Value(deleted),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory HighlightPalette.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return HighlightPalette(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      colors: serializer.fromJson<String>(json['colors']),
+      version: serializer.fromJson<int>(json['version']),
+      fieldUpdatedAt: serializer.fromJson<String>(json['fieldUpdatedAt']),
+      deleted: serializer.fromJson<int>(json['deleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'colors': serializer.toJson<String>(colors),
+      'version': serializer.toJson<int>(version),
+      'fieldUpdatedAt': serializer.toJson<String>(fieldUpdatedAt),
+      'deleted': serializer.toJson<int>(deleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  HighlightPalette copyWith({
+    String? id,
+    String? userId,
+    String? colors,
+    int? version,
+    String? fieldUpdatedAt,
+    int? deleted,
+    int? createdAt,
+    int? updatedAt,
+  }) => HighlightPalette(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    colors: colors ?? this.colors,
+    version: version ?? this.version,
+    fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+    deleted: deleted ?? this.deleted,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  HighlightPalette copyWithCompanion(HighlightPalettesCompanion data) {
+    return HighlightPalette(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      colors: data.colors.present ? data.colors.value : this.colors,
+      version: data.version.present ? data.version.value : this.version,
+      fieldUpdatedAt: data.fieldUpdatedAt.present
+          ? data.fieldUpdatedAt.value
+          : this.fieldUpdatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HighlightPalette(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('colors: $colors, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    userId,
+    colors,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is HighlightPalette &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.colors == this.colors &&
+          other.version == this.version &&
+          other.fieldUpdatedAt == this.fieldUpdatedAt &&
+          other.deleted == this.deleted &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class HighlightPalettesCompanion extends UpdateCompanion<HighlightPalette> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String> colors;
+  final Value<int> version;
+  final Value<String> fieldUpdatedAt;
+  final Value<int> deleted;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const HighlightPalettesCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.colors = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  HighlightPalettesCompanion.insert({
+    required String id,
+    required String userId,
+    required String colors,
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       colors = Value(colors),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<HighlightPalette> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? colors,
+    Expression<int>? version,
+    Expression<String>? fieldUpdatedAt,
+    Expression<int>? deleted,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (colors != null) 'colors': colors,
+      if (version != null) 'version': version,
+      if (fieldUpdatedAt != null) 'field_updated_at': fieldUpdatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  HighlightPalettesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String>? colors,
+    Value<int>? version,
+    Value<String>? fieldUpdatedAt,
+    Value<int>? deleted,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return HighlightPalettesCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      colors: colors ?? this.colors,
+      version: version ?? this.version,
+      fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+      deleted: deleted ?? this.deleted,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (colors.present) {
+      map['colors'] = Variable<String>(colors.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (fieldUpdatedAt.present) {
+      map['field_updated_at'] = Variable<String>(fieldUpdatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<int>(deleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HighlightPalettesCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('colors: $colors, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VerseListsTable extends VerseLists
+    with TableInfo<$VerseListsTable, VerseList> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VerseListsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _fieldUpdatedAtMeta = const VerificationMeta(
+    'fieldUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> fieldUpdatedAt = GeneratedColumn<String>(
+    'field_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<int> deleted = GeneratedColumn<int>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    name,
+    position,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'verse_lists';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VerseList> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('field_updated_at')) {
+      context.handle(
+        _fieldUpdatedAtMeta,
+        fieldUpdatedAt.isAcceptableOrUnknown(
+          data['field_updated_at']!,
+          _fieldUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  VerseList map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VerseList(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      fieldUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field_updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VerseListsTable createAlias(String alias) {
+    return $VerseListsTable(attachedDatabase, alias);
+  }
+}
+
+class VerseList extends DataClass implements Insertable<VerseList> {
+  final String id;
+  final String userId;
+  final String name;
+
+  /// Order among the user's lists
+  final int position;
+
+  /// Version for optimistic concurrency (starts at 1, increments on each update)
+  final int version;
+
+  /// When each field last changed (JSON, field to Unix ms), so edits to
+  /// different fields on two devices are both kept.
+  final String fieldUpdatedAt;
+
+  /// Soft delete flag (0 = active, 1 = deleted)
+  final int deleted;
+
+  /// When this row was created (Unix ms)
+  final int createdAt;
+
+  /// When this row was last modified (Unix ms)
+  final int updatedAt;
+  const VerseList({
+    required this.id,
+    required this.userId,
+    required this.name,
+    required this.position,
+    required this.version,
+    required this.fieldUpdatedAt,
+    required this.deleted,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    map['name'] = Variable<String>(name);
+    map['position'] = Variable<int>(position);
+    map['version'] = Variable<int>(version);
+    map['field_updated_at'] = Variable<String>(fieldUpdatedAt);
+    map['deleted'] = Variable<int>(deleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  VerseListsCompanion toCompanion(bool nullToAbsent) {
+    return VerseListsCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      name: Value(name),
+      position: Value(position),
+      version: Value(version),
+      fieldUpdatedAt: Value(fieldUpdatedAt),
+      deleted: Value(deleted),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory VerseList.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VerseList(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      name: serializer.fromJson<String>(json['name']),
+      position: serializer.fromJson<int>(json['position']),
+      version: serializer.fromJson<int>(json['version']),
+      fieldUpdatedAt: serializer.fromJson<String>(json['fieldUpdatedAt']),
+      deleted: serializer.fromJson<int>(json['deleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'name': serializer.toJson<String>(name),
+      'position': serializer.toJson<int>(position),
+      'version': serializer.toJson<int>(version),
+      'fieldUpdatedAt': serializer.toJson<String>(fieldUpdatedAt),
+      'deleted': serializer.toJson<int>(deleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  VerseList copyWith({
+    String? id,
+    String? userId,
+    String? name,
+    int? position,
+    int? version,
+    String? fieldUpdatedAt,
+    int? deleted,
+    int? createdAt,
+    int? updatedAt,
+  }) => VerseList(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    name: name ?? this.name,
+    position: position ?? this.position,
+    version: version ?? this.version,
+    fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+    deleted: deleted ?? this.deleted,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  VerseList copyWithCompanion(VerseListsCompanion data) {
+    return VerseList(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      name: data.name.present ? data.name.value : this.name,
+      position: data.position.present ? data.position.value : this.position,
+      version: data.version.present ? data.version.value : this.version,
+      fieldUpdatedAt: data.fieldUpdatedAt.present
+          ? data.fieldUpdatedAt.value
+          : this.fieldUpdatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VerseList(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('name: $name, ')
+          ..write('position: $position, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    userId,
+    name,
+    position,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VerseList &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.name == this.name &&
+          other.position == this.position &&
+          other.version == this.version &&
+          other.fieldUpdatedAt == this.fieldUpdatedAt &&
+          other.deleted == this.deleted &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class VerseListsCompanion extends UpdateCompanion<VerseList> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String> name;
+  final Value<int> position;
+  final Value<int> version;
+  final Value<String> fieldUpdatedAt;
+  final Value<int> deleted;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const VerseListsCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.position = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VerseListsCompanion.insert({
+    required String id,
+    required String userId,
+    required String name,
+    this.position = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       name = Value(name),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<VerseList> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? name,
+    Expression<int>? position,
+    Expression<int>? version,
+    Expression<String>? fieldUpdatedAt,
+    Expression<int>? deleted,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (name != null) 'name': name,
+      if (position != null) 'position': position,
+      if (version != null) 'version': version,
+      if (fieldUpdatedAt != null) 'field_updated_at': fieldUpdatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VerseListsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String>? name,
+    Value<int>? position,
+    Value<int>? version,
+    Value<String>? fieldUpdatedAt,
+    Value<int>? deleted,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return VerseListsCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      name: name ?? this.name,
+      position: position ?? this.position,
+      version: version ?? this.version,
+      fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+      deleted: deleted ?? this.deleted,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (fieldUpdatedAt.present) {
+      map['field_updated_at'] = Variable<String>(fieldUpdatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<int>(deleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VerseListsCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('name: $name, ')
+          ..write('position: $position, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VerseListItemsTable extends VerseListItems
+    with TableInfo<$VerseListItemsTable, VerseListItem> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VerseListItemsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _listIdMeta = const VerificationMeta('listId');
+  @override
+  late final GeneratedColumn<String> listId = GeneratedColumn<String>(
+    'list_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _referenceMeta = const VerificationMeta(
+    'reference',
+  );
+  @override
+  late final GeneratedColumn<String> reference = GeneratedColumn<String>(
+    'reference',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _translationMeta = const VerificationMeta(
+    'translation',
+  );
+  @override
+  late final GeneratedColumn<String> translation = GeneratedColumn<String>(
+    'translation',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _promiseIdMeta = const VerificationMeta(
+    'promiseId',
+  );
+  @override
+  late final GeneratedColumn<String> promiseId = GeneratedColumn<String>(
+    'promise_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<int> bookId = GeneratedColumn<int>(
+    'book_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _chapterMeta = const VerificationMeta(
+    'chapter',
+  );
+  @override
+  late final GeneratedColumn<int> chapter = GeneratedColumn<int>(
+    'chapter',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _verseStartMeta = const VerificationMeta(
+    'verseStart',
+  );
+  @override
+  late final GeneratedColumn<int> verseStart = GeneratedColumn<int>(
+    'verse_start',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _verseEndMeta = const VerificationMeta(
+    'verseEnd',
+  );
+  @override
+  late final GeneratedColumn<int> verseEnd = GeneratedColumn<int>(
+    'verse_end',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _fieldUpdatedAtMeta = const VerificationMeta(
+    'fieldUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> fieldUpdatedAt = GeneratedColumn<String>(
+    'field_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<int> deleted = GeneratedColumn<int>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    listId,
+    reference,
+    content,
+    translation,
+    promiseId,
+    position,
+    bookId,
+    chapter,
+    verseStart,
+    verseEnd,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'verse_list_items';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VerseListItem> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('list_id')) {
+      context.handle(
+        _listIdMeta,
+        listId.isAcceptableOrUnknown(data['list_id']!, _listIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_listIdMeta);
+    }
+    if (data.containsKey('reference')) {
+      context.handle(
+        _referenceMeta,
+        reference.isAcceptableOrUnknown(data['reference']!, _referenceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_referenceMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('translation')) {
+      context.handle(
+        _translationMeta,
+        translation.isAcceptableOrUnknown(
+          data['translation']!,
+          _translationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('promise_id')) {
+      context.handle(
+        _promiseIdMeta,
+        promiseId.isAcceptableOrUnknown(data['promise_id']!, _promiseIdMeta),
+      );
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    }
+    if (data.containsKey('chapter')) {
+      context.handle(
+        _chapterMeta,
+        chapter.isAcceptableOrUnknown(data['chapter']!, _chapterMeta),
+      );
+    }
+    if (data.containsKey('verse_start')) {
+      context.handle(
+        _verseStartMeta,
+        verseStart.isAcceptableOrUnknown(data['verse_start']!, _verseStartMeta),
+      );
+    }
+    if (data.containsKey('verse_end')) {
+      context.handle(
+        _verseEndMeta,
+        verseEnd.isAcceptableOrUnknown(data['verse_end']!, _verseEndMeta),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('field_updated_at')) {
+      context.handle(
+        _fieldUpdatedAtMeta,
+        fieldUpdatedAt.isAcceptableOrUnknown(
+          data['field_updated_at']!,
+          _fieldUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  VerseListItem map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VerseListItem(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      listId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}list_id'],
+      )!,
+      reference: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reference'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      translation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}translation'],
+      )!,
+      promiseId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}promise_id'],
+      ),
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}book_id'],
+      ),
+      chapter: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapter'],
+      ),
+      verseStart: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}verse_start'],
+      ),
+      verseEnd: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}verse_end'],
+      ),
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      fieldUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field_updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $VerseListItemsTable createAlias(String alias) {
+    return $VerseListItemsTable(attachedDatabase, alias);
+  }
+}
+
+class VerseListItem extends DataClass implements Insertable<VerseListItem> {
+  final String id;
+  final String userId;
+  final String listId;
+  final String reference;
+  final String content;
+  final String translation;
+
+  /// The saved promise it was added from, if any
+  final String? promiseId;
+
+  /// Order within the list
+  final int position;
+  final int? bookId;
+  final int? chapter;
+  final int? verseStart;
+  final int? verseEnd;
+
+  /// Version for optimistic concurrency (starts at 1, increments on each update)
+  final int version;
+
+  /// When each field last changed (JSON, field to Unix ms), so edits to
+  /// different fields on two devices are both kept.
+  final String fieldUpdatedAt;
+
+  /// Soft delete flag (0 = active, 1 = deleted)
+  final int deleted;
+
+  /// When this row was created (Unix ms)
+  final int createdAt;
+
+  /// When this row was last modified (Unix ms)
+  final int updatedAt;
+  const VerseListItem({
+    required this.id,
+    required this.userId,
+    required this.listId,
+    required this.reference,
+    required this.content,
+    required this.translation,
+    this.promiseId,
+    required this.position,
+    this.bookId,
+    this.chapter,
+    this.verseStart,
+    this.verseEnd,
+    required this.version,
+    required this.fieldUpdatedAt,
+    required this.deleted,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    map['list_id'] = Variable<String>(listId);
+    map['reference'] = Variable<String>(reference);
+    map['content'] = Variable<String>(content);
+    map['translation'] = Variable<String>(translation);
+    if (!nullToAbsent || promiseId != null) {
+      map['promise_id'] = Variable<String>(promiseId);
+    }
+    map['position'] = Variable<int>(position);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<int>(bookId);
+    }
+    if (!nullToAbsent || chapter != null) {
+      map['chapter'] = Variable<int>(chapter);
+    }
+    if (!nullToAbsent || verseStart != null) {
+      map['verse_start'] = Variable<int>(verseStart);
+    }
+    if (!nullToAbsent || verseEnd != null) {
+      map['verse_end'] = Variable<int>(verseEnd);
+    }
+    map['version'] = Variable<int>(version);
+    map['field_updated_at'] = Variable<String>(fieldUpdatedAt);
+    map['deleted'] = Variable<int>(deleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  VerseListItemsCompanion toCompanion(bool nullToAbsent) {
+    return VerseListItemsCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      listId: Value(listId),
+      reference: Value(reference),
+      content: Value(content),
+      translation: Value(translation),
+      promiseId: promiseId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(promiseId),
+      position: Value(position),
+      bookId: bookId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookId),
+      chapter: chapter == null && nullToAbsent
+          ? const Value.absent()
+          : Value(chapter),
+      verseStart: verseStart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verseStart),
+      verseEnd: verseEnd == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verseEnd),
+      version: Value(version),
+      fieldUpdatedAt: Value(fieldUpdatedAt),
+      deleted: Value(deleted),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory VerseListItem.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VerseListItem(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      listId: serializer.fromJson<String>(json['listId']),
+      reference: serializer.fromJson<String>(json['reference']),
+      content: serializer.fromJson<String>(json['content']),
+      translation: serializer.fromJson<String>(json['translation']),
+      promiseId: serializer.fromJson<String?>(json['promiseId']),
+      position: serializer.fromJson<int>(json['position']),
+      bookId: serializer.fromJson<int?>(json['bookId']),
+      chapter: serializer.fromJson<int?>(json['chapter']),
+      verseStart: serializer.fromJson<int?>(json['verseStart']),
+      verseEnd: serializer.fromJson<int?>(json['verseEnd']),
+      version: serializer.fromJson<int>(json['version']),
+      fieldUpdatedAt: serializer.fromJson<String>(json['fieldUpdatedAt']),
+      deleted: serializer.fromJson<int>(json['deleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'listId': serializer.toJson<String>(listId),
+      'reference': serializer.toJson<String>(reference),
+      'content': serializer.toJson<String>(content),
+      'translation': serializer.toJson<String>(translation),
+      'promiseId': serializer.toJson<String?>(promiseId),
+      'position': serializer.toJson<int>(position),
+      'bookId': serializer.toJson<int?>(bookId),
+      'chapter': serializer.toJson<int?>(chapter),
+      'verseStart': serializer.toJson<int?>(verseStart),
+      'verseEnd': serializer.toJson<int?>(verseEnd),
+      'version': serializer.toJson<int>(version),
+      'fieldUpdatedAt': serializer.toJson<String>(fieldUpdatedAt),
+      'deleted': serializer.toJson<int>(deleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  VerseListItem copyWith({
+    String? id,
+    String? userId,
+    String? listId,
+    String? reference,
+    String? content,
+    String? translation,
+    Value<String?> promiseId = const Value.absent(),
+    int? position,
+    Value<int?> bookId = const Value.absent(),
+    Value<int?> chapter = const Value.absent(),
+    Value<int?> verseStart = const Value.absent(),
+    Value<int?> verseEnd = const Value.absent(),
+    int? version,
+    String? fieldUpdatedAt,
+    int? deleted,
+    int? createdAt,
+    int? updatedAt,
+  }) => VerseListItem(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    listId: listId ?? this.listId,
+    reference: reference ?? this.reference,
+    content: content ?? this.content,
+    translation: translation ?? this.translation,
+    promiseId: promiseId.present ? promiseId.value : this.promiseId,
+    position: position ?? this.position,
+    bookId: bookId.present ? bookId.value : this.bookId,
+    chapter: chapter.present ? chapter.value : this.chapter,
+    verseStart: verseStart.present ? verseStart.value : this.verseStart,
+    verseEnd: verseEnd.present ? verseEnd.value : this.verseEnd,
+    version: version ?? this.version,
+    fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+    deleted: deleted ?? this.deleted,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  VerseListItem copyWithCompanion(VerseListItemsCompanion data) {
+    return VerseListItem(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      listId: data.listId.present ? data.listId.value : this.listId,
+      reference: data.reference.present ? data.reference.value : this.reference,
+      content: data.content.present ? data.content.value : this.content,
+      translation: data.translation.present
+          ? data.translation.value
+          : this.translation,
+      promiseId: data.promiseId.present ? data.promiseId.value : this.promiseId,
+      position: data.position.present ? data.position.value : this.position,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      chapter: data.chapter.present ? data.chapter.value : this.chapter,
+      verseStart: data.verseStart.present
+          ? data.verseStart.value
+          : this.verseStart,
+      verseEnd: data.verseEnd.present ? data.verseEnd.value : this.verseEnd,
+      version: data.version.present ? data.version.value : this.version,
+      fieldUpdatedAt: data.fieldUpdatedAt.present
+          ? data.fieldUpdatedAt.value
+          : this.fieldUpdatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VerseListItem(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('listId: $listId, ')
+          ..write('reference: $reference, ')
+          ..write('content: $content, ')
+          ..write('translation: $translation, ')
+          ..write('promiseId: $promiseId, ')
+          ..write('position: $position, ')
+          ..write('bookId: $bookId, ')
+          ..write('chapter: $chapter, ')
+          ..write('verseStart: $verseStart, ')
+          ..write('verseEnd: $verseEnd, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    userId,
+    listId,
+    reference,
+    content,
+    translation,
+    promiseId,
+    position,
+    bookId,
+    chapter,
+    verseStart,
+    verseEnd,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VerseListItem &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.listId == this.listId &&
+          other.reference == this.reference &&
+          other.content == this.content &&
+          other.translation == this.translation &&
+          other.promiseId == this.promiseId &&
+          other.position == this.position &&
+          other.bookId == this.bookId &&
+          other.chapter == this.chapter &&
+          other.verseStart == this.verseStart &&
+          other.verseEnd == this.verseEnd &&
+          other.version == this.version &&
+          other.fieldUpdatedAt == this.fieldUpdatedAt &&
+          other.deleted == this.deleted &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class VerseListItemsCompanion extends UpdateCompanion<VerseListItem> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String> listId;
+  final Value<String> reference;
+  final Value<String> content;
+  final Value<String> translation;
+  final Value<String?> promiseId;
+  final Value<int> position;
+  final Value<int?> bookId;
+  final Value<int?> chapter;
+  final Value<int?> verseStart;
+  final Value<int?> verseEnd;
+  final Value<int> version;
+  final Value<String> fieldUpdatedAt;
+  final Value<int> deleted;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const VerseListItemsCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.listId = const Value.absent(),
+    this.reference = const Value.absent(),
+    this.content = const Value.absent(),
+    this.translation = const Value.absent(),
+    this.promiseId = const Value.absent(),
+    this.position = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.chapter = const Value.absent(),
+    this.verseStart = const Value.absent(),
+    this.verseEnd = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VerseListItemsCompanion.insert({
+    required String id,
+    required String userId,
+    required String listId,
+    required String reference,
+    required String content,
+    this.translation = const Value.absent(),
+    this.promiseId = const Value.absent(),
+    this.position = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.chapter = const Value.absent(),
+    this.verseStart = const Value.absent(),
+    this.verseEnd = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       listId = Value(listId),
+       reference = Value(reference),
+       content = Value(content),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<VerseListItem> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? listId,
+    Expression<String>? reference,
+    Expression<String>? content,
+    Expression<String>? translation,
+    Expression<String>? promiseId,
+    Expression<int>? position,
+    Expression<int>? bookId,
+    Expression<int>? chapter,
+    Expression<int>? verseStart,
+    Expression<int>? verseEnd,
+    Expression<int>? version,
+    Expression<String>? fieldUpdatedAt,
+    Expression<int>? deleted,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (listId != null) 'list_id': listId,
+      if (reference != null) 'reference': reference,
+      if (content != null) 'content': content,
+      if (translation != null) 'translation': translation,
+      if (promiseId != null) 'promise_id': promiseId,
+      if (position != null) 'position': position,
+      if (bookId != null) 'book_id': bookId,
+      if (chapter != null) 'chapter': chapter,
+      if (verseStart != null) 'verse_start': verseStart,
+      if (verseEnd != null) 'verse_end': verseEnd,
+      if (version != null) 'version': version,
+      if (fieldUpdatedAt != null) 'field_updated_at': fieldUpdatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VerseListItemsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String>? listId,
+    Value<String>? reference,
+    Value<String>? content,
+    Value<String>? translation,
+    Value<String?>? promiseId,
+    Value<int>? position,
+    Value<int?>? bookId,
+    Value<int?>? chapter,
+    Value<int?>? verseStart,
+    Value<int?>? verseEnd,
+    Value<int>? version,
+    Value<String>? fieldUpdatedAt,
+    Value<int>? deleted,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return VerseListItemsCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      listId: listId ?? this.listId,
+      reference: reference ?? this.reference,
+      content: content ?? this.content,
+      translation: translation ?? this.translation,
+      promiseId: promiseId ?? this.promiseId,
+      position: position ?? this.position,
+      bookId: bookId ?? this.bookId,
+      chapter: chapter ?? this.chapter,
+      verseStart: verseStart ?? this.verseStart,
+      verseEnd: verseEnd ?? this.verseEnd,
+      version: version ?? this.version,
+      fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+      deleted: deleted ?? this.deleted,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (listId.present) {
+      map['list_id'] = Variable<String>(listId.value);
+    }
+    if (reference.present) {
+      map['reference'] = Variable<String>(reference.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (translation.present) {
+      map['translation'] = Variable<String>(translation.value);
+    }
+    if (promiseId.present) {
+      map['promise_id'] = Variable<String>(promiseId.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<int>(bookId.value);
+    }
+    if (chapter.present) {
+      map['chapter'] = Variable<int>(chapter.value);
+    }
+    if (verseStart.present) {
+      map['verse_start'] = Variable<int>(verseStart.value);
+    }
+    if (verseEnd.present) {
+      map['verse_end'] = Variable<int>(verseEnd.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (fieldUpdatedAt.present) {
+      map['field_updated_at'] = Variable<String>(fieldUpdatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<int>(deleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VerseListItemsCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('listId: $listId, ')
+          ..write('reference: $reference, ')
+          ..write('content: $content, ')
+          ..write('translation: $translation, ')
+          ..write('promiseId: $promiseId, ')
+          ..write('position: $position, ')
+          ..write('bookId: $bookId, ')
+          ..write('chapter: $chapter, ')
+          ..write('verseStart: $verseStart, ')
+          ..write('verseEnd: $verseEnd, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ReadingPlansTable extends ReadingPlans
+    with TableInfo<$ReadingPlansTable, ReadingPlan> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReadingPlansTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _templateKeyMeta = const VerificationMeta(
+    'templateKey',
+  );
+  @override
+  late final GeneratedColumn<String> templateKey = GeneratedColumn<String>(
+    'template_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scheduleMeta = const VerificationMeta(
+    'schedule',
+  );
+  @override
+  late final GeneratedColumn<String> schedule = GeneratedColumn<String>(
+    'schedule',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startDayMeta = const VerificationMeta(
+    'startDay',
+  );
+  @override
+  late final GeneratedColumn<int> startDay = GeneratedColumn<int>(
+    'start_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('active'),
+  );
+  static const VerificationMeta _completedAtMeta = const VerificationMeta(
+    'completedAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedAt = GeneratedColumn<int>(
+    'completed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _fieldUpdatedAtMeta = const VerificationMeta(
+    'fieldUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> fieldUpdatedAt = GeneratedColumn<String>(
+    'field_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<int> deleted = GeneratedColumn<int>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    templateKey,
+    title,
+    schedule,
+    startDay,
+    status,
+    completedAt,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reading_plans';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReadingPlan> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('template_key')) {
+      context.handle(
+        _templateKeyMeta,
+        templateKey.isAcceptableOrUnknown(
+          data['template_key']!,
+          _templateKeyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('schedule')) {
+      context.handle(
+        _scheduleMeta,
+        schedule.isAcceptableOrUnknown(data['schedule']!, _scheduleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scheduleMeta);
+    }
+    if (data.containsKey('start_day')) {
+      context.handle(
+        _startDayMeta,
+        startDay.isAcceptableOrUnknown(data['start_day']!, _startDayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_startDayMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('completed_at')) {
+      context.handle(
+        _completedAtMeta,
+        completedAt.isAcceptableOrUnknown(
+          data['completed_at']!,
+          _completedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('field_updated_at')) {
+      context.handle(
+        _fieldUpdatedAtMeta,
+        fieldUpdatedAt.isAcceptableOrUnknown(
+          data['field_updated_at']!,
+          _fieldUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ReadingPlan map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReadingPlan(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      templateKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}template_key'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      schedule: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}schedule'],
+      )!,
+      startDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_day'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      completedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_at'],
+      ),
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      fieldUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field_updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ReadingPlansTable createAlias(String alias) {
+    return $ReadingPlansTable(attachedDatabase, alias);
+  }
+}
+
+class ReadingPlan extends DataClass implements Insertable<ReadingPlan> {
+  final String id;
+  final String userId;
+
+  /// Which built-in plan it came from; null for a custom one
+  final String? templateKey;
+  final String title;
+
+  /// JSON, see `PlanSchedule.encode`
+  final String schedule;
+
+  /// The calendar date of day 1, as yyyymmdd. A date, not a moment: "today"
+  /// is the reader's own date wherever they are.
+  final int startDay;
+
+  /// 'active', 'paused' or 'completed'
+  final String status;
+  final int? completedAt;
+
+  /// Version for optimistic concurrency (starts at 1, increments on each update)
+  final int version;
+
+  /// When each field last changed (JSON, field to Unix ms), so edits to
+  /// different fields on two devices are both kept.
+  final String fieldUpdatedAt;
+
+  /// Soft delete flag (0 = active, 1 = deleted)
+  final int deleted;
+
+  /// When this row was created (Unix ms)
+  final int createdAt;
+
+  /// When this row was last modified (Unix ms)
+  final int updatedAt;
+  const ReadingPlan({
+    required this.id,
+    required this.userId,
+    this.templateKey,
+    required this.title,
+    required this.schedule,
+    required this.startDay,
+    required this.status,
+    this.completedAt,
+    required this.version,
+    required this.fieldUpdatedAt,
+    required this.deleted,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    if (!nullToAbsent || templateKey != null) {
+      map['template_key'] = Variable<String>(templateKey);
+    }
+    map['title'] = Variable<String>(title);
+    map['schedule'] = Variable<String>(schedule);
+    map['start_day'] = Variable<int>(startDay);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || completedAt != null) {
+      map['completed_at'] = Variable<int>(completedAt);
+    }
+    map['version'] = Variable<int>(version);
+    map['field_updated_at'] = Variable<String>(fieldUpdatedAt);
+    map['deleted'] = Variable<int>(deleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ReadingPlansCompanion toCompanion(bool nullToAbsent) {
+    return ReadingPlansCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      templateKey: templateKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(templateKey),
+      title: Value(title),
+      schedule: Value(schedule),
+      startDay: Value(startDay),
+      status: Value(status),
+      completedAt: completedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(completedAt),
+      version: Value(version),
+      fieldUpdatedAt: Value(fieldUpdatedAt),
+      deleted: Value(deleted),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ReadingPlan.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReadingPlan(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      templateKey: serializer.fromJson<String?>(json['templateKey']),
+      title: serializer.fromJson<String>(json['title']),
+      schedule: serializer.fromJson<String>(json['schedule']),
+      startDay: serializer.fromJson<int>(json['startDay']),
+      status: serializer.fromJson<String>(json['status']),
+      completedAt: serializer.fromJson<int?>(json['completedAt']),
+      version: serializer.fromJson<int>(json['version']),
+      fieldUpdatedAt: serializer.fromJson<String>(json['fieldUpdatedAt']),
+      deleted: serializer.fromJson<int>(json['deleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'templateKey': serializer.toJson<String?>(templateKey),
+      'title': serializer.toJson<String>(title),
+      'schedule': serializer.toJson<String>(schedule),
+      'startDay': serializer.toJson<int>(startDay),
+      'status': serializer.toJson<String>(status),
+      'completedAt': serializer.toJson<int?>(completedAt),
+      'version': serializer.toJson<int>(version),
+      'fieldUpdatedAt': serializer.toJson<String>(fieldUpdatedAt),
+      'deleted': serializer.toJson<int>(deleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ReadingPlan copyWith({
+    String? id,
+    String? userId,
+    Value<String?> templateKey = const Value.absent(),
+    String? title,
+    String? schedule,
+    int? startDay,
+    String? status,
+    Value<int?> completedAt = const Value.absent(),
+    int? version,
+    String? fieldUpdatedAt,
+    int? deleted,
+    int? createdAt,
+    int? updatedAt,
+  }) => ReadingPlan(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    templateKey: templateKey.present ? templateKey.value : this.templateKey,
+    title: title ?? this.title,
+    schedule: schedule ?? this.schedule,
+    startDay: startDay ?? this.startDay,
+    status: status ?? this.status,
+    completedAt: completedAt.present ? completedAt.value : this.completedAt,
+    version: version ?? this.version,
+    fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+    deleted: deleted ?? this.deleted,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ReadingPlan copyWithCompanion(ReadingPlansCompanion data) {
+    return ReadingPlan(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      templateKey: data.templateKey.present
+          ? data.templateKey.value
+          : this.templateKey,
+      title: data.title.present ? data.title.value : this.title,
+      schedule: data.schedule.present ? data.schedule.value : this.schedule,
+      startDay: data.startDay.present ? data.startDay.value : this.startDay,
+      status: data.status.present ? data.status.value : this.status,
+      completedAt: data.completedAt.present
+          ? data.completedAt.value
+          : this.completedAt,
+      version: data.version.present ? data.version.value : this.version,
+      fieldUpdatedAt: data.fieldUpdatedAt.present
+          ? data.fieldUpdatedAt.value
+          : this.fieldUpdatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingPlan(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('templateKey: $templateKey, ')
+          ..write('title: $title, ')
+          ..write('schedule: $schedule, ')
+          ..write('startDay: $startDay, ')
+          ..write('status: $status, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    userId,
+    templateKey,
+    title,
+    schedule,
+    startDay,
+    status,
+    completedAt,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReadingPlan &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.templateKey == this.templateKey &&
+          other.title == this.title &&
+          other.schedule == this.schedule &&
+          other.startDay == this.startDay &&
+          other.status == this.status &&
+          other.completedAt == this.completedAt &&
+          other.version == this.version &&
+          other.fieldUpdatedAt == this.fieldUpdatedAt &&
+          other.deleted == this.deleted &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ReadingPlansCompanion extends UpdateCompanion<ReadingPlan> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String?> templateKey;
+  final Value<String> title;
+  final Value<String> schedule;
+  final Value<int> startDay;
+  final Value<String> status;
+  final Value<int?> completedAt;
+  final Value<int> version;
+  final Value<String> fieldUpdatedAt;
+  final Value<int> deleted;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ReadingPlansCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.templateKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.schedule = const Value.absent(),
+    this.startDay = const Value.absent(),
+    this.status = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReadingPlansCompanion.insert({
+    required String id,
+    required String userId,
+    this.templateKey = const Value.absent(),
+    required String title,
+    required String schedule,
+    required int startDay,
+    this.status = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       title = Value(title),
+       schedule = Value(schedule),
+       startDay = Value(startDay),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<ReadingPlan> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? templateKey,
+    Expression<String>? title,
+    Expression<String>? schedule,
+    Expression<int>? startDay,
+    Expression<String>? status,
+    Expression<int>? completedAt,
+    Expression<int>? version,
+    Expression<String>? fieldUpdatedAt,
+    Expression<int>? deleted,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (templateKey != null) 'template_key': templateKey,
+      if (title != null) 'title': title,
+      if (schedule != null) 'schedule': schedule,
+      if (startDay != null) 'start_day': startDay,
+      if (status != null) 'status': status,
+      if (completedAt != null) 'completed_at': completedAt,
+      if (version != null) 'version': version,
+      if (fieldUpdatedAt != null) 'field_updated_at': fieldUpdatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReadingPlansCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String?>? templateKey,
+    Value<String>? title,
+    Value<String>? schedule,
+    Value<int>? startDay,
+    Value<String>? status,
+    Value<int?>? completedAt,
+    Value<int>? version,
+    Value<String>? fieldUpdatedAt,
+    Value<int>? deleted,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ReadingPlansCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      templateKey: templateKey ?? this.templateKey,
+      title: title ?? this.title,
+      schedule: schedule ?? this.schedule,
+      startDay: startDay ?? this.startDay,
+      status: status ?? this.status,
+      completedAt: completedAt ?? this.completedAt,
+      version: version ?? this.version,
+      fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+      deleted: deleted ?? this.deleted,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (templateKey.present) {
+      map['template_key'] = Variable<String>(templateKey.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (schedule.present) {
+      map['schedule'] = Variable<String>(schedule.value);
+    }
+    if (startDay.present) {
+      map['start_day'] = Variable<int>(startDay.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (completedAt.present) {
+      map['completed_at'] = Variable<int>(completedAt.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (fieldUpdatedAt.present) {
+      map['field_updated_at'] = Variable<String>(fieldUpdatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<int>(deleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingPlansCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('templateKey: $templateKey, ')
+          ..write('title: $title, ')
+          ..write('schedule: $schedule, ')
+          ..write('startDay: $startDay, ')
+          ..write('status: $status, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ReadingPlanProgressTable extends ReadingPlanProgress
+    with TableInfo<$ReadingPlanProgressTable, ReadingPlanProgressRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReadingPlanProgressTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _planIdMeta = const VerificationMeta('planId');
+  @override
+  late final GeneratedColumn<String> planId = GeneratedColumn<String>(
+    'plan_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dayNumberMeta = const VerificationMeta(
+    'dayNumber',
+  );
+  @override
+  late final GeneratedColumn<int> dayNumber = GeneratedColumn<int>(
+    'day_number',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _readingIndexMeta = const VerificationMeta(
+    'readingIndex',
+  );
+  @override
+  late final GeneratedColumn<int> readingIndex = GeneratedColumn<int>(
+    'reading_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _completedAtMeta = const VerificationMeta(
+    'completedAt',
+  );
+  @override
+  late final GeneratedColumn<int> completedAt = GeneratedColumn<int>(
+    'completed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _versionMeta = const VerificationMeta(
+    'version',
+  );
+  @override
+  late final GeneratedColumn<int> version = GeneratedColumn<int>(
+    'version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _fieldUpdatedAtMeta = const VerificationMeta(
+    'fieldUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> fieldUpdatedAt = GeneratedColumn<String>(
+    'field_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
+  @override
+  late final GeneratedColumn<int> deleted = GeneratedColumn<int>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    planId,
+    dayNumber,
+    readingIndex,
+    completedAt,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reading_plan_progress';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReadingPlanProgressRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('plan_id')) {
+      context.handle(
+        _planIdMeta,
+        planId.isAcceptableOrUnknown(data['plan_id']!, _planIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_planIdMeta);
+    }
+    if (data.containsKey('day_number')) {
+      context.handle(
+        _dayNumberMeta,
+        dayNumber.isAcceptableOrUnknown(data['day_number']!, _dayNumberMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dayNumberMeta);
+    }
+    if (data.containsKey('reading_index')) {
+      context.handle(
+        _readingIndexMeta,
+        readingIndex.isAcceptableOrUnknown(
+          data['reading_index']!,
+          _readingIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_readingIndexMeta);
+    }
+    if (data.containsKey('completed_at')) {
+      context.handle(
+        _completedAtMeta,
+        completedAt.isAcceptableOrUnknown(
+          data['completed_at']!,
+          _completedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('version')) {
+      context.handle(
+        _versionMeta,
+        version.isAcceptableOrUnknown(data['version']!, _versionMeta),
+      );
+    }
+    if (data.containsKey('field_updated_at')) {
+      context.handle(
+        _fieldUpdatedAtMeta,
+        fieldUpdatedAt.isAcceptableOrUnknown(
+          data['field_updated_at']!,
+          _fieldUpdatedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ReadingPlanProgressRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReadingPlanProgressRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      planId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plan_id'],
+      )!,
+      dayNumber: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}day_number'],
+      )!,
+      readingIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}reading_index'],
+      )!,
+      completedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}completed_at'],
+      ),
+      version: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}version'],
+      )!,
+      fieldUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}field_updated_at'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ReadingPlanProgressTable createAlias(String alias) {
+    return $ReadingPlanProgressTable(attachedDatabase, alias);
+  }
+}
+
+class ReadingPlanProgressRow extends DataClass
+    implements Insertable<ReadingPlanProgressRow> {
+  final String id;
+  final String userId;
+  final String planId;
+  final int dayNumber;
+  final int readingIndex;
+  final int? completedAt;
+
+  /// Version for optimistic concurrency (starts at 1, increments on each update)
+  final int version;
+
+  /// When each field last changed (JSON, field to Unix ms), so edits to
+  /// different fields on two devices are both kept.
+  final String fieldUpdatedAt;
+
+  /// Soft delete flag (0 = active, 1 = deleted)
+  final int deleted;
+
+  /// When this row was created (Unix ms)
+  final int createdAt;
+
+  /// When this row was last modified (Unix ms)
+  final int updatedAt;
+  const ReadingPlanProgressRow({
+    required this.id,
+    required this.userId,
+    required this.planId,
+    required this.dayNumber,
+    required this.readingIndex,
+    this.completedAt,
+    required this.version,
+    required this.fieldUpdatedAt,
+    required this.deleted,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    map['plan_id'] = Variable<String>(planId);
+    map['day_number'] = Variable<int>(dayNumber);
+    map['reading_index'] = Variable<int>(readingIndex);
+    if (!nullToAbsent || completedAt != null) {
+      map['completed_at'] = Variable<int>(completedAt);
+    }
+    map['version'] = Variable<int>(version);
+    map['field_updated_at'] = Variable<String>(fieldUpdatedAt);
+    map['deleted'] = Variable<int>(deleted);
+    map['created_at'] = Variable<int>(createdAt);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ReadingPlanProgressCompanion toCompanion(bool nullToAbsent) {
+    return ReadingPlanProgressCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      planId: Value(planId),
+      dayNumber: Value(dayNumber),
+      readingIndex: Value(readingIndex),
+      completedAt: completedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(completedAt),
+      version: Value(version),
+      fieldUpdatedAt: Value(fieldUpdatedAt),
+      deleted: Value(deleted),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ReadingPlanProgressRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReadingPlanProgressRow(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      planId: serializer.fromJson<String>(json['planId']),
+      dayNumber: serializer.fromJson<int>(json['dayNumber']),
+      readingIndex: serializer.fromJson<int>(json['readingIndex']),
+      completedAt: serializer.fromJson<int?>(json['completedAt']),
+      version: serializer.fromJson<int>(json['version']),
+      fieldUpdatedAt: serializer.fromJson<String>(json['fieldUpdatedAt']),
+      deleted: serializer.fromJson<int>(json['deleted']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'planId': serializer.toJson<String>(planId),
+      'dayNumber': serializer.toJson<int>(dayNumber),
+      'readingIndex': serializer.toJson<int>(readingIndex),
+      'completedAt': serializer.toJson<int?>(completedAt),
+      'version': serializer.toJson<int>(version),
+      'fieldUpdatedAt': serializer.toJson<String>(fieldUpdatedAt),
+      'deleted': serializer.toJson<int>(deleted),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ReadingPlanProgressRow copyWith({
+    String? id,
+    String? userId,
+    String? planId,
+    int? dayNumber,
+    int? readingIndex,
+    Value<int?> completedAt = const Value.absent(),
+    int? version,
+    String? fieldUpdatedAt,
+    int? deleted,
+    int? createdAt,
+    int? updatedAt,
+  }) => ReadingPlanProgressRow(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    planId: planId ?? this.planId,
+    dayNumber: dayNumber ?? this.dayNumber,
+    readingIndex: readingIndex ?? this.readingIndex,
+    completedAt: completedAt.present ? completedAt.value : this.completedAt,
+    version: version ?? this.version,
+    fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+    deleted: deleted ?? this.deleted,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ReadingPlanProgressRow copyWithCompanion(ReadingPlanProgressCompanion data) {
+    return ReadingPlanProgressRow(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      planId: data.planId.present ? data.planId.value : this.planId,
+      dayNumber: data.dayNumber.present ? data.dayNumber.value : this.dayNumber,
+      readingIndex: data.readingIndex.present
+          ? data.readingIndex.value
+          : this.readingIndex,
+      completedAt: data.completedAt.present
+          ? data.completedAt.value
+          : this.completedAt,
+      version: data.version.present ? data.version.value : this.version,
+      fieldUpdatedAt: data.fieldUpdatedAt.present
+          ? data.fieldUpdatedAt.value
+          : this.fieldUpdatedAt,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingPlanProgressRow(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('planId: $planId, ')
+          ..write('dayNumber: $dayNumber, ')
+          ..write('readingIndex: $readingIndex, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    userId,
+    planId,
+    dayNumber,
+    readingIndex,
+    completedAt,
+    version,
+    fieldUpdatedAt,
+    deleted,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReadingPlanProgressRow &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.planId == this.planId &&
+          other.dayNumber == this.dayNumber &&
+          other.readingIndex == this.readingIndex &&
+          other.completedAt == this.completedAt &&
+          other.version == this.version &&
+          other.fieldUpdatedAt == this.fieldUpdatedAt &&
+          other.deleted == this.deleted &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ReadingPlanProgressCompanion
+    extends UpdateCompanion<ReadingPlanProgressRow> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String> planId;
+  final Value<int> dayNumber;
+  final Value<int> readingIndex;
+  final Value<int?> completedAt;
+  final Value<int> version;
+  final Value<String> fieldUpdatedAt;
+  final Value<int> deleted;
+  final Value<int> createdAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ReadingPlanProgressCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.planId = const Value.absent(),
+    this.dayNumber = const Value.absent(),
+    this.readingIndex = const Value.absent(),
+    this.completedAt = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReadingPlanProgressCompanion.insert({
+    required String id,
+    required String userId,
+    required String planId,
+    required int dayNumber,
+    required int readingIndex,
+    this.completedAt = const Value.absent(),
+    this.version = const Value.absent(),
+    this.fieldUpdatedAt = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required int createdAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       planId = Value(planId),
+       dayNumber = Value(dayNumber),
+       readingIndex = Value(readingIndex),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<ReadingPlanProgressRow> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? planId,
+    Expression<int>? dayNumber,
+    Expression<int>? readingIndex,
+    Expression<int>? completedAt,
+    Expression<int>? version,
+    Expression<String>? fieldUpdatedAt,
+    Expression<int>? deleted,
+    Expression<int>? createdAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (planId != null) 'plan_id': planId,
+      if (dayNumber != null) 'day_number': dayNumber,
+      if (readingIndex != null) 'reading_index': readingIndex,
+      if (completedAt != null) 'completed_at': completedAt,
+      if (version != null) 'version': version,
+      if (fieldUpdatedAt != null) 'field_updated_at': fieldUpdatedAt,
+      if (deleted != null) 'deleted': deleted,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReadingPlanProgressCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String>? planId,
+    Value<int>? dayNumber,
+    Value<int>? readingIndex,
+    Value<int?>? completedAt,
+    Value<int>? version,
+    Value<String>? fieldUpdatedAt,
+    Value<int>? deleted,
+    Value<int>? createdAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ReadingPlanProgressCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      planId: planId ?? this.planId,
+      dayNumber: dayNumber ?? this.dayNumber,
+      readingIndex: readingIndex ?? this.readingIndex,
+      completedAt: completedAt ?? this.completedAt,
+      version: version ?? this.version,
+      fieldUpdatedAt: fieldUpdatedAt ?? this.fieldUpdatedAt,
+      deleted: deleted ?? this.deleted,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (planId.present) {
+      map['plan_id'] = Variable<String>(planId.value);
+    }
+    if (dayNumber.present) {
+      map['day_number'] = Variable<int>(dayNumber.value);
+    }
+    if (readingIndex.present) {
+      map['reading_index'] = Variable<int>(readingIndex.value);
+    }
+    if (completedAt.present) {
+      map['completed_at'] = Variable<int>(completedAt.value);
+    }
+    if (version.present) {
+      map['version'] = Variable<int>(version.value);
+    }
+    if (fieldUpdatedAt.present) {
+      map['field_updated_at'] = Variable<String>(fieldUpdatedAt.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<int>(deleted.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingPlanProgressCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('planId: $planId, ')
+          ..write('dayNumber: $dayNumber, ')
+          ..write('readingIndex: $readingIndex, ')
+          ..write('completedAt: $completedAt, ')
+          ..write('version: $version, ')
+          ..write('fieldUpdatedAt: $fieldUpdatedAt, ')
+          ..write('deleted: $deleted, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$SyncDatabase extends GeneratedDatabase {
   _$SyncDatabase(QueryExecutor e) : super(e);
   $SyncDatabaseManager get managers => $SyncDatabaseManager(this);
@@ -31605,6 +35161,13 @@ abstract class _$SyncDatabase extends GeneratedDatabase {
   late final $SyncSongFoldersTable syncSongFolders = $SyncSongFoldersTable(
     this,
   );
+  late final $HighlightPalettesTable highlightPalettes =
+      $HighlightPalettesTable(this);
+  late final $VerseListsTable verseLists = $VerseListsTable(this);
+  late final $VerseListItemsTable verseListItems = $VerseListItemsTable(this);
+  late final $ReadingPlansTable readingPlans = $ReadingPlansTable(this);
+  late final $ReadingPlanProgressTable readingPlanProgress =
+      $ReadingPlanProgressTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -31658,6 +35221,11 @@ abstract class _$SyncDatabase extends GeneratedDatabase {
     habitLogs,
     bibleVersionStates,
     syncSongFolders,
+    highlightPalettes,
+    verseLists,
+    verseListItems,
+    readingPlans,
+    readingPlanProgress,
   ];
 }
 
@@ -33333,6 +36901,7 @@ typedef $$SyncStateTableCreateCompanionBuilder =
       Value<int?> lastPushTimestamp,
       Value<int?> lastPullTimestamp,
       Value<String?> lastRemoteCursor,
+      Value<String?> backfillTypes,
       Value<String> syncStatus,
       Value<String?> lastError,
       Value<int> consecutiveFailures,
@@ -33345,6 +36914,7 @@ typedef $$SyncStateTableUpdateCompanionBuilder =
       Value<int?> lastPushTimestamp,
       Value<int?> lastPullTimestamp,
       Value<String?> lastRemoteCursor,
+      Value<String?> backfillTypes,
       Value<String> syncStatus,
       Value<String?> lastError,
       Value<int> consecutiveFailures,
@@ -33378,6 +36948,11 @@ class $$SyncStateTableFilterComposer
 
   ColumnFilters<String> get lastRemoteCursor => $composableBuilder(
     column: $table.lastRemoteCursor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get backfillTypes => $composableBuilder(
+    column: $table.backfillTypes,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -33436,6 +37011,11 @@ class $$SyncStateTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get backfillTypes => $composableBuilder(
+    column: $table.backfillTypes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get syncStatus => $composableBuilder(
     column: $table.syncStatus,
     builder: (column) => ColumnOrderings(column),
@@ -33486,6 +37066,11 @@ class $$SyncStateTableAnnotationComposer
 
   GeneratedColumn<String> get lastRemoteCursor => $composableBuilder(
     column: $table.lastRemoteCursor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get backfillTypes => $composableBuilder(
+    column: $table.backfillTypes,
     builder: (column) => column,
   );
 
@@ -33548,6 +37133,7 @@ class $$SyncStateTableTableManager
                 Value<int?> lastPushTimestamp = const Value.absent(),
                 Value<int?> lastPullTimestamp = const Value.absent(),
                 Value<String?> lastRemoteCursor = const Value.absent(),
+                Value<String?> backfillTypes = const Value.absent(),
                 Value<String> syncStatus = const Value.absent(),
                 Value<String?> lastError = const Value.absent(),
                 Value<int> consecutiveFailures = const Value.absent(),
@@ -33558,6 +37144,7 @@ class $$SyncStateTableTableManager
                 lastPushTimestamp: lastPushTimestamp,
                 lastPullTimestamp: lastPullTimestamp,
                 lastRemoteCursor: lastRemoteCursor,
+                backfillTypes: backfillTypes,
                 syncStatus: syncStatus,
                 lastError: lastError,
                 consecutiveFailures: consecutiveFailures,
@@ -33570,6 +37157,7 @@ class $$SyncStateTableTableManager
                 Value<int?> lastPushTimestamp = const Value.absent(),
                 Value<int?> lastPullTimestamp = const Value.absent(),
                 Value<String?> lastRemoteCursor = const Value.absent(),
+                Value<String?> backfillTypes = const Value.absent(),
                 Value<String> syncStatus = const Value.absent(),
                 Value<String?> lastError = const Value.absent(),
                 Value<int> consecutiveFailures = const Value.absent(),
@@ -33580,6 +37168,7 @@ class $$SyncStateTableTableManager
                 lastPushTimestamp: lastPushTimestamp,
                 lastPullTimestamp: lastPullTimestamp,
                 lastRemoteCursor: lastRemoteCursor,
+                backfillTypes: backfillTypes,
                 syncStatus: syncStatus,
                 lastError: lastError,
                 consecutiveFailures: consecutiveFailures,
@@ -46768,6 +50357,1683 @@ typedef $$SyncSongFoldersTableProcessedTableManager =
       SyncSongFolder,
       PrefetchHooks Function()
     >;
+typedef $$HighlightPalettesTableCreateCompanionBuilder =
+    HighlightPalettesCompanion Function({
+      required String id,
+      required String userId,
+      required String colors,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      required int createdAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$HighlightPalettesTableUpdateCompanionBuilder =
+    HighlightPalettesCompanion Function({
+      Value<String> id,
+      Value<String> userId,
+      Value<String> colors,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$HighlightPalettesTableFilterComposer
+    extends Composer<_$SyncDatabase, $HighlightPalettesTable> {
+  $$HighlightPalettesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get colors => $composableBuilder(
+    column: $table.colors,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$HighlightPalettesTableOrderingComposer
+    extends Composer<_$SyncDatabase, $HighlightPalettesTable> {
+  $$HighlightPalettesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get colors => $composableBuilder(
+    column: $table.colors,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$HighlightPalettesTableAnnotationComposer
+    extends Composer<_$SyncDatabase, $HighlightPalettesTable> {
+  $$HighlightPalettesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get colors =>
+      $composableBuilder(column: $table.colors, builder: (column) => column);
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$HighlightPalettesTableTableManager
+    extends
+        RootTableManager<
+          _$SyncDatabase,
+          $HighlightPalettesTable,
+          HighlightPalette,
+          $$HighlightPalettesTableFilterComposer,
+          $$HighlightPalettesTableOrderingComposer,
+          $$HighlightPalettesTableAnnotationComposer,
+          $$HighlightPalettesTableCreateCompanionBuilder,
+          $$HighlightPalettesTableUpdateCompanionBuilder,
+          (
+            HighlightPalette,
+            BaseReferences<
+              _$SyncDatabase,
+              $HighlightPalettesTable,
+              HighlightPalette
+            >,
+          ),
+          HighlightPalette,
+          PrefetchHooks Function()
+        > {
+  $$HighlightPalettesTableTableManager(
+    _$SyncDatabase db,
+    $HighlightPalettesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$HighlightPalettesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$HighlightPalettesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$HighlightPalettesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> colors = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => HighlightPalettesCompanion(
+                id: id,
+                userId: userId,
+                colors: colors,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                required String colors,
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => HighlightPalettesCompanion.insert(
+                id: id,
+                userId: userId,
+                colors: colors,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$HighlightPalettesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$SyncDatabase,
+      $HighlightPalettesTable,
+      HighlightPalette,
+      $$HighlightPalettesTableFilterComposer,
+      $$HighlightPalettesTableOrderingComposer,
+      $$HighlightPalettesTableAnnotationComposer,
+      $$HighlightPalettesTableCreateCompanionBuilder,
+      $$HighlightPalettesTableUpdateCompanionBuilder,
+      (
+        HighlightPalette,
+        BaseReferences<
+          _$SyncDatabase,
+          $HighlightPalettesTable,
+          HighlightPalette
+        >,
+      ),
+      HighlightPalette,
+      PrefetchHooks Function()
+    >;
+typedef $$VerseListsTableCreateCompanionBuilder =
+    VerseListsCompanion Function({
+      required String id,
+      required String userId,
+      required String name,
+      Value<int> position,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      required int createdAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$VerseListsTableUpdateCompanionBuilder =
+    VerseListsCompanion Function({
+      Value<String> id,
+      Value<String> userId,
+      Value<String> name,
+      Value<int> position,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$VerseListsTableFilterComposer
+    extends Composer<_$SyncDatabase, $VerseListsTable> {
+  $$VerseListsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VerseListsTableOrderingComposer
+    extends Composer<_$SyncDatabase, $VerseListsTable> {
+  $$VerseListsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VerseListsTableAnnotationComposer
+    extends Composer<_$SyncDatabase, $VerseListsTable> {
+  $$VerseListsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$VerseListsTableTableManager
+    extends
+        RootTableManager<
+          _$SyncDatabase,
+          $VerseListsTable,
+          VerseList,
+          $$VerseListsTableFilterComposer,
+          $$VerseListsTableOrderingComposer,
+          $$VerseListsTableAnnotationComposer,
+          $$VerseListsTableCreateCompanionBuilder,
+          $$VerseListsTableUpdateCompanionBuilder,
+          (
+            VerseList,
+            BaseReferences<_$SyncDatabase, $VerseListsTable, VerseList>,
+          ),
+          VerseList,
+          PrefetchHooks Function()
+        > {
+  $$VerseListsTableTableManager(_$SyncDatabase db, $VerseListsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VerseListsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VerseListsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VerseListsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VerseListsCompanion(
+                id: id,
+                userId: userId,
+                name: name,
+                position: position,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                required String name,
+                Value<int> position = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => VerseListsCompanion.insert(
+                id: id,
+                userId: userId,
+                name: name,
+                position: position,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VerseListsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$SyncDatabase,
+      $VerseListsTable,
+      VerseList,
+      $$VerseListsTableFilterComposer,
+      $$VerseListsTableOrderingComposer,
+      $$VerseListsTableAnnotationComposer,
+      $$VerseListsTableCreateCompanionBuilder,
+      $$VerseListsTableUpdateCompanionBuilder,
+      (VerseList, BaseReferences<_$SyncDatabase, $VerseListsTable, VerseList>),
+      VerseList,
+      PrefetchHooks Function()
+    >;
+typedef $$VerseListItemsTableCreateCompanionBuilder =
+    VerseListItemsCompanion Function({
+      required String id,
+      required String userId,
+      required String listId,
+      required String reference,
+      required String content,
+      Value<String> translation,
+      Value<String?> promiseId,
+      Value<int> position,
+      Value<int?> bookId,
+      Value<int?> chapter,
+      Value<int?> verseStart,
+      Value<int?> verseEnd,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      required int createdAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$VerseListItemsTableUpdateCompanionBuilder =
+    VerseListItemsCompanion Function({
+      Value<String> id,
+      Value<String> userId,
+      Value<String> listId,
+      Value<String> reference,
+      Value<String> content,
+      Value<String> translation,
+      Value<String?> promiseId,
+      Value<int> position,
+      Value<int?> bookId,
+      Value<int?> chapter,
+      Value<int?> verseStart,
+      Value<int?> verseEnd,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$VerseListItemsTableFilterComposer
+    extends Composer<_$SyncDatabase, $VerseListItemsTable> {
+  $$VerseListItemsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get listId => $composableBuilder(
+    column: $table.listId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get promiseId => $composableBuilder(
+    column: $table.promiseId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapter => $composableBuilder(
+    column: $table.chapter,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get verseStart => $composableBuilder(
+    column: $table.verseStart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get verseEnd => $composableBuilder(
+    column: $table.verseEnd,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VerseListItemsTableOrderingComposer
+    extends Composer<_$SyncDatabase, $VerseListItemsTable> {
+  $$VerseListItemsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get listId => $composableBuilder(
+    column: $table.listId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get promiseId => $composableBuilder(
+    column: $table.promiseId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapter => $composableBuilder(
+    column: $table.chapter,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get verseStart => $composableBuilder(
+    column: $table.verseStart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get verseEnd => $composableBuilder(
+    column: $table.verseEnd,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VerseListItemsTableAnnotationComposer
+    extends Composer<_$SyncDatabase, $VerseListItemsTable> {
+  $$VerseListItemsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get listId =>
+      $composableBuilder(column: $table.listId, builder: (column) => column);
+
+  GeneratedColumn<String> get reference =>
+      $composableBuilder(column: $table.reference, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get promiseId =>
+      $composableBuilder(column: $table.promiseId, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<int> get bookId =>
+      $composableBuilder(column: $table.bookId, builder: (column) => column);
+
+  GeneratedColumn<int> get chapter =>
+      $composableBuilder(column: $table.chapter, builder: (column) => column);
+
+  GeneratedColumn<int> get verseStart => $composableBuilder(
+    column: $table.verseStart,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get verseEnd =>
+      $composableBuilder(column: $table.verseEnd, builder: (column) => column);
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$VerseListItemsTableTableManager
+    extends
+        RootTableManager<
+          _$SyncDatabase,
+          $VerseListItemsTable,
+          VerseListItem,
+          $$VerseListItemsTableFilterComposer,
+          $$VerseListItemsTableOrderingComposer,
+          $$VerseListItemsTableAnnotationComposer,
+          $$VerseListItemsTableCreateCompanionBuilder,
+          $$VerseListItemsTableUpdateCompanionBuilder,
+          (
+            VerseListItem,
+            BaseReferences<_$SyncDatabase, $VerseListItemsTable, VerseListItem>,
+          ),
+          VerseListItem,
+          PrefetchHooks Function()
+        > {
+  $$VerseListItemsTableTableManager(
+    _$SyncDatabase db,
+    $VerseListItemsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VerseListItemsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VerseListItemsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VerseListItemsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> listId = const Value.absent(),
+                Value<String> reference = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String> translation = const Value.absent(),
+                Value<String?> promiseId = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int?> bookId = const Value.absent(),
+                Value<int?> chapter = const Value.absent(),
+                Value<int?> verseStart = const Value.absent(),
+                Value<int?> verseEnd = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VerseListItemsCompanion(
+                id: id,
+                userId: userId,
+                listId: listId,
+                reference: reference,
+                content: content,
+                translation: translation,
+                promiseId: promiseId,
+                position: position,
+                bookId: bookId,
+                chapter: chapter,
+                verseStart: verseStart,
+                verseEnd: verseEnd,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                required String listId,
+                required String reference,
+                required String content,
+                Value<String> translation = const Value.absent(),
+                Value<String?> promiseId = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int?> bookId = const Value.absent(),
+                Value<int?> chapter = const Value.absent(),
+                Value<int?> verseStart = const Value.absent(),
+                Value<int?> verseEnd = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => VerseListItemsCompanion.insert(
+                id: id,
+                userId: userId,
+                listId: listId,
+                reference: reference,
+                content: content,
+                translation: translation,
+                promiseId: promiseId,
+                position: position,
+                bookId: bookId,
+                chapter: chapter,
+                verseStart: verseStart,
+                verseEnd: verseEnd,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VerseListItemsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$SyncDatabase,
+      $VerseListItemsTable,
+      VerseListItem,
+      $$VerseListItemsTableFilterComposer,
+      $$VerseListItemsTableOrderingComposer,
+      $$VerseListItemsTableAnnotationComposer,
+      $$VerseListItemsTableCreateCompanionBuilder,
+      $$VerseListItemsTableUpdateCompanionBuilder,
+      (
+        VerseListItem,
+        BaseReferences<_$SyncDatabase, $VerseListItemsTable, VerseListItem>,
+      ),
+      VerseListItem,
+      PrefetchHooks Function()
+    >;
+typedef $$ReadingPlansTableCreateCompanionBuilder =
+    ReadingPlansCompanion Function({
+      required String id,
+      required String userId,
+      Value<String?> templateKey,
+      required String title,
+      required String schedule,
+      required int startDay,
+      Value<String> status,
+      Value<int?> completedAt,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      required int createdAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ReadingPlansTableUpdateCompanionBuilder =
+    ReadingPlansCompanion Function({
+      Value<String> id,
+      Value<String> userId,
+      Value<String?> templateKey,
+      Value<String> title,
+      Value<String> schedule,
+      Value<int> startDay,
+      Value<String> status,
+      Value<int?> completedAt,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ReadingPlansTableFilterComposer
+    extends Composer<_$SyncDatabase, $ReadingPlansTable> {
+  $$ReadingPlansTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get templateKey => $composableBuilder(
+    column: $table.templateKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get schedule => $composableBuilder(
+    column: $table.schedule,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startDay => $composableBuilder(
+    column: $table.startDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReadingPlansTableOrderingComposer
+    extends Composer<_$SyncDatabase, $ReadingPlansTable> {
+  $$ReadingPlansTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get templateKey => $composableBuilder(
+    column: $table.templateKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get schedule => $composableBuilder(
+    column: $table.schedule,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startDay => $composableBuilder(
+    column: $table.startDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReadingPlansTableAnnotationComposer
+    extends Composer<_$SyncDatabase, $ReadingPlansTable> {
+  $$ReadingPlansTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get templateKey => $composableBuilder(
+    column: $table.templateKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get schedule =>
+      $composableBuilder(column: $table.schedule, builder: (column) => column);
+
+  GeneratedColumn<int> get startDay =>
+      $composableBuilder(column: $table.startDay, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ReadingPlansTableTableManager
+    extends
+        RootTableManager<
+          _$SyncDatabase,
+          $ReadingPlansTable,
+          ReadingPlan,
+          $$ReadingPlansTableFilterComposer,
+          $$ReadingPlansTableOrderingComposer,
+          $$ReadingPlansTableAnnotationComposer,
+          $$ReadingPlansTableCreateCompanionBuilder,
+          $$ReadingPlansTableUpdateCompanionBuilder,
+          (
+            ReadingPlan,
+            BaseReferences<_$SyncDatabase, $ReadingPlansTable, ReadingPlan>,
+          ),
+          ReadingPlan,
+          PrefetchHooks Function()
+        > {
+  $$ReadingPlansTableTableManager(_$SyncDatabase db, $ReadingPlansTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReadingPlansTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReadingPlansTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReadingPlansTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String?> templateKey = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> schedule = const Value.absent(),
+                Value<int> startDay = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingPlansCompanion(
+                id: id,
+                userId: userId,
+                templateKey: templateKey,
+                title: title,
+                schedule: schedule,
+                startDay: startDay,
+                status: status,
+                completedAt: completedAt,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                Value<String?> templateKey = const Value.absent(),
+                required String title,
+                required String schedule,
+                required int startDay,
+                Value<String> status = const Value.absent(),
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingPlansCompanion.insert(
+                id: id,
+                userId: userId,
+                templateKey: templateKey,
+                title: title,
+                schedule: schedule,
+                startDay: startDay,
+                status: status,
+                completedAt: completedAt,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReadingPlansTableProcessedTableManager =
+    ProcessedTableManager<
+      _$SyncDatabase,
+      $ReadingPlansTable,
+      ReadingPlan,
+      $$ReadingPlansTableFilterComposer,
+      $$ReadingPlansTableOrderingComposer,
+      $$ReadingPlansTableAnnotationComposer,
+      $$ReadingPlansTableCreateCompanionBuilder,
+      $$ReadingPlansTableUpdateCompanionBuilder,
+      (
+        ReadingPlan,
+        BaseReferences<_$SyncDatabase, $ReadingPlansTable, ReadingPlan>,
+      ),
+      ReadingPlan,
+      PrefetchHooks Function()
+    >;
+typedef $$ReadingPlanProgressTableCreateCompanionBuilder =
+    ReadingPlanProgressCompanion Function({
+      required String id,
+      required String userId,
+      required String planId,
+      required int dayNumber,
+      required int readingIndex,
+      Value<int?> completedAt,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      required int createdAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ReadingPlanProgressTableUpdateCompanionBuilder =
+    ReadingPlanProgressCompanion Function({
+      Value<String> id,
+      Value<String> userId,
+      Value<String> planId,
+      Value<int> dayNumber,
+      Value<int> readingIndex,
+      Value<int?> completedAt,
+      Value<int> version,
+      Value<String> fieldUpdatedAt,
+      Value<int> deleted,
+      Value<int> createdAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ReadingPlanProgressTableFilterComposer
+    extends Composer<_$SyncDatabase, $ReadingPlanProgressTable> {
+  $$ReadingPlanProgressTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get planId => $composableBuilder(
+    column: $table.planId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get dayNumber => $composableBuilder(
+    column: $table.dayNumber,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readingIndex => $composableBuilder(
+    column: $table.readingIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReadingPlanProgressTableOrderingComposer
+    extends Composer<_$SyncDatabase, $ReadingPlanProgressTable> {
+  $$ReadingPlanProgressTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get planId => $composableBuilder(
+    column: $table.planId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get dayNumber => $composableBuilder(
+    column: $table.dayNumber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readingIndex => $composableBuilder(
+    column: $table.readingIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get version => $composableBuilder(
+    column: $table.version,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReadingPlanProgressTableAnnotationComposer
+    extends Composer<_$SyncDatabase, $ReadingPlanProgressTable> {
+  $$ReadingPlanProgressTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get planId =>
+      $composableBuilder(column: $table.planId, builder: (column) => column);
+
+  GeneratedColumn<int> get dayNumber =>
+      $composableBuilder(column: $table.dayNumber, builder: (column) => column);
+
+  GeneratedColumn<int> get readingIndex => $composableBuilder(
+    column: $table.readingIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get completedAt => $composableBuilder(
+    column: $table.completedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get version =>
+      $composableBuilder(column: $table.version, builder: (column) => column);
+
+  GeneratedColumn<String> get fieldUpdatedAt => $composableBuilder(
+    column: $table.fieldUpdatedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ReadingPlanProgressTableTableManager
+    extends
+        RootTableManager<
+          _$SyncDatabase,
+          $ReadingPlanProgressTable,
+          ReadingPlanProgressRow,
+          $$ReadingPlanProgressTableFilterComposer,
+          $$ReadingPlanProgressTableOrderingComposer,
+          $$ReadingPlanProgressTableAnnotationComposer,
+          $$ReadingPlanProgressTableCreateCompanionBuilder,
+          $$ReadingPlanProgressTableUpdateCompanionBuilder,
+          (
+            ReadingPlanProgressRow,
+            BaseReferences<
+              _$SyncDatabase,
+              $ReadingPlanProgressTable,
+              ReadingPlanProgressRow
+            >,
+          ),
+          ReadingPlanProgressRow,
+          PrefetchHooks Function()
+        > {
+  $$ReadingPlanProgressTableTableManager(
+    _$SyncDatabase db,
+    $ReadingPlanProgressTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReadingPlanProgressTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReadingPlanProgressTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ReadingPlanProgressTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> planId = const Value.absent(),
+                Value<int> dayNumber = const Value.absent(),
+                Value<int> readingIndex = const Value.absent(),
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingPlanProgressCompanion(
+                id: id,
+                userId: userId,
+                planId: planId,
+                dayNumber: dayNumber,
+                readingIndex: readingIndex,
+                completedAt: completedAt,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                required String planId,
+                required int dayNumber,
+                required int readingIndex,
+                Value<int?> completedAt = const Value.absent(),
+                Value<int> version = const Value.absent(),
+                Value<String> fieldUpdatedAt = const Value.absent(),
+                Value<int> deleted = const Value.absent(),
+                required int createdAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingPlanProgressCompanion.insert(
+                id: id,
+                userId: userId,
+                planId: planId,
+                dayNumber: dayNumber,
+                readingIndex: readingIndex,
+                completedAt: completedAt,
+                version: version,
+                fieldUpdatedAt: fieldUpdatedAt,
+                deleted: deleted,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReadingPlanProgressTableProcessedTableManager =
+    ProcessedTableManager<
+      _$SyncDatabase,
+      $ReadingPlanProgressTable,
+      ReadingPlanProgressRow,
+      $$ReadingPlanProgressTableFilterComposer,
+      $$ReadingPlanProgressTableOrderingComposer,
+      $$ReadingPlanProgressTableAnnotationComposer,
+      $$ReadingPlanProgressTableCreateCompanionBuilder,
+      $$ReadingPlanProgressTableUpdateCompanionBuilder,
+      (
+        ReadingPlanProgressRow,
+        BaseReferences<
+          _$SyncDatabase,
+          $ReadingPlanProgressTable,
+          ReadingPlanProgressRow
+        >,
+      ),
+      ReadingPlanProgressRow,
+      PrefetchHooks Function()
+    >;
 
 class $SyncDatabaseManager {
   final _$SyncDatabase _db;
@@ -46868,4 +52134,14 @@ class $SyncDatabaseManager {
       $$BibleVersionStatesTableTableManager(_db, _db.bibleVersionStates);
   $$SyncSongFoldersTableTableManager get syncSongFolders =>
       $$SyncSongFoldersTableTableManager(_db, _db.syncSongFolders);
+  $$HighlightPalettesTableTableManager get highlightPalettes =>
+      $$HighlightPalettesTableTableManager(_db, _db.highlightPalettes);
+  $$VerseListsTableTableManager get verseLists =>
+      $$VerseListsTableTableManager(_db, _db.verseLists);
+  $$VerseListItemsTableTableManager get verseListItems =>
+      $$VerseListItemsTableTableManager(_db, _db.verseListItems);
+  $$ReadingPlansTableTableManager get readingPlans =>
+      $$ReadingPlansTableTableManager(_db, _db.readingPlans);
+  $$ReadingPlanProgressTableTableManager get readingPlanProgress =>
+      $$ReadingPlanProgressTableTableManager(_db, _db.readingPlanProgress);
 }

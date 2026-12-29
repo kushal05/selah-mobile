@@ -50,6 +50,7 @@ class AuthToken {
 class AuthService {
   static const _keyAuthToken = 'auth_token';
   static const _keyUserId = 'auth_user_id';
+  static const _keyLastUserId = 'last_user_id';
 
   /// Access token minted by the debug-only "Skip sign-in (test mode)" button.
   ///
@@ -80,6 +81,10 @@ class AuthService {
   /// Current user ID
   String? get currentUserId => _currentToken?.userId;
 
+  /// The last user to sign in, whose data is on this phone. Outlives the
+  /// session. Null if nobody has since this was first written down.
+  String? get lastUserId => _prefs.getString(_keyLastUserId);
+
   /// Check if user is authenticated
   bool get isAuthenticated => _currentToken != null && !_currentToken!.isExpired;
 
@@ -99,6 +104,8 @@ class AuthService {
         _currentToken = AuthToken.fromJson(
           jsonDecode(tokenJson) as Map<String, dynamic>,
         );
+        // For sessions from before this was written down.
+        _prefs.setString(_keyLastUserId, _currentToken!.userId);
         _authStateController.add(_currentToken);
       } catch (_) {
         // Invalid token, clear it
@@ -112,6 +119,7 @@ class AuthService {
     _currentToken = token;
     await _prefs.setString(_keyAuthToken, jsonEncode(token.toJson()));
     await _prefs.setString(_keyUserId, token.userId);
+    await _prefs.setString(_keyLastUserId, token.userId);
     _authStateController.add(token);
   }
 

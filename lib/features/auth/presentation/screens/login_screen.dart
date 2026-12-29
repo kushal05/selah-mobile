@@ -95,9 +95,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       expiresAt: DateTime.now().add(const Duration(days: 365)),
       userId: AuthService.kTestUserId,
     );
+    await ref.read(authNotifierProvider.notifier).prepareFor(testToken.userId);
+    // The router moves on by itself once there is a token.
     await authService.saveToken(testToken);
     ref.read(currentUserIdProvider.notifier).state = testToken.userId;
-    if (mounted) context.go(Routes.home);
   }
 
   Future<void> _handleLogin() async {
@@ -119,7 +120,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       // Tells the platform the credential was accepted, which is what
       // prompts the keychain / password manager to offer to save it.
       TextInput.finishAutofillContext();
-      context.go(Routes.home);
+      // The router has moved on by itself, to the link that was waiting or home.
     } else {
       final error = ref.read(authNotifierProvider);
       final message = error.error?.toString() ?? 'Login failed';
@@ -141,9 +142,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     if (!mounted) return;
     setState(() => _isGoogleLoading = false);
 
-    if (success) {
-      context.go(Routes.home);
-    } else {
+    // On success the router has moved on by itself.
+    if (!success) {
       final error = ref.read(authNotifierProvider);
       // Don't show error if user just cancelled
       if (error.hasError) {

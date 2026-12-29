@@ -4,6 +4,8 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 
+import '../navigation/external_links.dart';
+
 /// Handles incoming deep links (App Links / Universal Links) and routes them
 /// through GoRouter. Supports both cold-start (initial link) and warm-start
 /// (link received while app is running).
@@ -56,11 +58,10 @@ class DeepLinkService {
 
   /// Convert an incoming URI to an in-app path and navigate via GoRouter.
   void _handleUri(Uri uri) {
-    final path = uriToAppPath(uri);
-    if (path != null) {
-      debugPrint('DeepLinkService: Navigating to $path');
-      _router.go(path);
-    }
+    final path = ExternalLinks.open(uri, toRouter: false);
+    if (path == null) return;
+    debugPrint('DeepLinkService: Navigating to $path');
+    _router.go(path);
   }
 
   /// Maps an external deep link URI to an in-app GoRouter path.
@@ -70,7 +71,6 @@ class DeepLinkService {
   /// Special case: Bible links use path-based format externally
   /// (`/bible/1/3?t=KJV&v=16`) but query-param format internally
   /// (`/bible/chapter?bookId=1&chapter=3&translation=KJV&verse=16`).
-  @visibleForTesting
   static String? uriToAppPath(Uri uri) {
     // HTTPS links for our domain (App Links), or the custom `selah://` scheme
     // the web page's "Open in Selah app" button uses. The custom scheme needs

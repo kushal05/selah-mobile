@@ -343,6 +343,23 @@ class BibleRepository {
     }
   }
 
+  /// The highest verse number any installed version has in a chapter. A version
+  /// that merges the closing verses stops short of it. Null when the database
+  /// is closed, the chapter is missing or the read fails.
+  int? getChapterEnd({required int bookId, required int chapter}) {
+    if (!_dbService.isOpen) return null;
+    try {
+      return _db.select(
+        'SELECT MAX(verse) AS last FROM bible_verses '
+        'WHERE book_id = ? AND chapter = ?',
+        [bookId, chapter],
+      ).first['last'] as int?;
+    } on SqliteException catch (e) {
+      debugPrint('BibleRepository.getChapterEnd() failed: $e');
+      return null;
+    }
+  }
+
   /// List distinct translations available in the database.
   ///
   /// Example return: ['KJV']

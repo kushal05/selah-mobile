@@ -4,7 +4,11 @@
 // interpolated straight into the path — so `?t=KJV%26verse=999` arrived as
 // `…&translation=KJV&verse=999`, a parameter the link's author never wrote.
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:notify/core/navigation/routes.dart';
 import 'package:notify/core/services/deep_link_service.dart';
 
 String? path(String url) => DeepLinkService.uriToAppPath(Uri.parse(url));
@@ -13,6 +17,43 @@ Map<String, String> paramsOf(String route) =>
     Uri.parse(route).queryParameters;
 
 void main() {
+  testWidgets('the launch link opens once; following it again later reopens it',
+      (tester) async {
+    const link = 'https://selahapp.in/bible/1/1?v=2';
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, _) => const SizedBox()),
+      GoRoute(path: Routes.bibleChapter, builder: (_, _) => const SizedBox()),
+    ]);
+    addTearDown(router.dispose);
+    final opened = <String>{};
+    router.routerDelegate.addListener(() => opened
+        .add(router.routerDelegate.currentConfiguration.uri.toString()));
+    late MockStreamHandlerEventSink sink;
+    tester.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(
+          const MethodChannel('com.llfbandit.app_links/messages'),
+          (_) async => link)
+      ..setMockStreamHandler(
+          const EventChannel('com.llfbandit.app_links/events'),
+          MockStreamHandler.inline(onListen: (_, s) => (sink = s).success(link)));
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    final service = DeepLinkService(router: router);
+    addTearDown(service.dispose);
+    final done = service.initialize();
+    await tester.pump(const Duration(milliseconds: 600));
+    await done;
+    await tester.pumpAndSettle();
+    Iterable<String> chapters() =>
+        opened.where((u) => u.startsWith(Routes.bibleChapter));
+    expect(chapters(), hasLength(1));
+
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1100)));
+    sink.success(link);
+    await tester.pumpAndSettle();
+    expect(chapters(), hasLength(2));
+  });
+
   group('what it refuses', () {
     test('another scheme', () {
       expect(path('http://selahapp.in/notes/abc'), isNull);

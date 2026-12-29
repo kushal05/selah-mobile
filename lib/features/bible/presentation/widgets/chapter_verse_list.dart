@@ -38,8 +38,16 @@ class ChapterVerseList extends StatefulWidget {
   final void Function(String tagId)? onTagTap;
 
   /// Compare view: what to show in place of [verses], one row per passage.
-  /// [verses] still gives the book and chapter.
   final List<ComparePassage>? passages;
+
+  /// The chapter shown, for its note markers. Taken from [verses] when not
+  /// given; the compare view gives it, as its first version may have no verses
+  /// here while the others do.
+  final int? bookId;
+  final int? chapter;
+
+  /// Shown after the last verse.
+  final Widget? footer;
 
   /// Compare view: a passage was tapped (or long-pressed).
   final void Function(ComparePassage passage)? onPassageTap;
@@ -57,7 +65,10 @@ class ChapterVerseList extends StatefulWidget {
     this.verseTags = const {},
     this.onTagTap,
     this.passages,
+    this.bookId,
+    this.chapter,
     this.onPassageTap,
+    this.footer,
   });
 
   @override
@@ -137,9 +148,19 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
     final passages = _passages;
     if (passages.isEmpty) {
       return Center(
-        child: Text(
-          l10n(context).noVersesAvailable,
-          style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              l10n(context).noVersesAvailable,
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            if (widget.footer case final footer?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: footer,
+              ),
+          ],
         ),
       );
     }
@@ -147,8 +168,9 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
     return ListView.builder(
       controller: widget.scrollController,
       padding: EdgeInsets.fromLTRB(16, 12, 16, widget.bottomInset),
-      itemCount: passages.length,
+      itemCount: passages.length + (widget.footer == null ? 0 : 1),
       itemBuilder: (context, index) {
+        if (index == passages.length) return widget.footer!;
         final passage = passages[index];
         final first = widget.verses.firstOrNull;
 
@@ -172,8 +194,8 @@ class _ChapterVerseListState extends State<ChapterVerseList> {
 
         return _VerseRow(
           key: _verseKeys[passage.first],
-          bookId: first?.bookId,
-          chapter: first?.chapter,
+          bookId: widget.bookId ?? first?.bookId,
+          chapter: widget.chapter ?? first?.chapter,
           passage: passage,
           highlight: _findHighlight(passage.verses),
           isFlashing: passage.verses.contains(_flashingVerse),

@@ -6,6 +6,7 @@ import '../../data/bible_bookmark_repository.dart';
 import '../../data/bible_highlight_repository.dart';
 import '../../data/bible_paragraph_data.dart';
 import '../../data/bible_verse_note_repository.dart';
+import '../../data/highlight_palette_repository.dart';
 import '../../domain/models/bible_highlight_entity.dart';
 import '../../domain/models/bible_verse_note_entity.dart';
 
@@ -37,6 +38,19 @@ final bibleHighlightRepositoryProvider =
   final userId = ref.watch(currentUserIdProvider);
   return BibleHighlightRepository(db, deviceId, userId);
 });
+
+final highlightPaletteRepositoryProvider =
+    Provider<HighlightPaletteRepository>((ref) {
+  return HighlightPaletteRepository(
+    ref.watch(syncDatabaseProvider),
+    ref.watch(deviceIdProvider),
+    ref.watch(currentUserIdProvider),
+  );
+});
+
+/// The colours the reader offers, in the user's order.
+final highlightPaletteProvider = StreamProvider<List<HighlightColor>>(
+    (ref) => ref.watch(highlightPaletteRepositoryProvider).watch());
 
 /// Highlights for a specific chapter (reactive stream).
 ///

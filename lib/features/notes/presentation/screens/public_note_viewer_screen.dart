@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/sync/services/public_share_api_service.dart';
@@ -81,6 +82,12 @@ class _PublicNoteViewerScreenState
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n(context).sharedNote),
+        // Opened from a link there is nothing to go back to.
+        leading: IconButton(
+          tooltip: l10n(context).close,
+          icon: const Icon(Icons.close),
+          onPressed: () => context.canPop() ? context.pop() : context.go('/'),
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),

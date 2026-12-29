@@ -9,7 +9,6 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../shared/widgets/selectable_chip.dart';
 import '../../domain/models/bible_version_info.dart';
 import '../../domain/models/bible_highlight_entity.dart';
-import '../../domain/models/bible_verse_entity.dart';
 import '../../domain/services/verse_selection.dart';
 import '../../domain/services/verse_spans.dart';
 import '../../../../core/theme/theme_colors.dart';
@@ -30,6 +29,10 @@ import '../../../notes/domain/models/note.dart';
 import '../../../notes/domain/services/bible_verse_block.dart';
 import '../../../notes/presentation/providers/database_provider.dart';
 import '../../../../l10n/l10n.dart';
+import '../../../reading_plans/domain/plan_state.dart';
+import '../../../reading_plans/presentation/providers/reading_plan_providers.dart';
+import '../../../reading_plans/presentation/widgets/plan_reading_footer.dart';
+import '../../../verse_lists/presentation/widgets/add_to_list_sheet.dart';
 
 /// Full chapter reading screen with highlight support and a compare view.
 ///
@@ -45,13 +48,31 @@ class BibleChapterScreen extends ConsumerStatefulWidget {
   final String initialTranslation;
   final int? scrollToVerse;
 
+  /// Set when this chapter was opened as a reading of a plan.
+  final PlanReadingRef? planReading;
+
   const BibleChapterScreen({
     super.key,
     required this.bookId,
     required this.chapter,
     required this.initialTranslation,
     this.scrollToVerse,
+    this.planReading,
   });
+
+  /// The reader for a chapter link. Keyed by the link: following another one
+  /// while a chapter is open must open it, not leave the old chapter there.
+  factory BibleChapterScreen.fromLink(Uri link) {
+    final query = link.queryParameters;
+    return BibleChapterScreen(
+      key: ValueKey(link.toString()),
+      bookId: int.parse(query['bookId']!),
+      chapter: int.parse(query['chapter']!),
+      initialTranslation: query['translation'] ?? 'KJV',
+      scrollToVerse: int.tryParse(query['verse'] ?? ''),
+      planReading: planReadingFromQuery(query),
+    );
+  }
 
   @override
   ConsumerState<BibleChapterScreen> createState() =>
@@ -66,6 +87,8 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
   /// A verse to scroll to when the reader opens. Used once: moving to another
   /// chapter, or switching views, must not scroll to it again.
   int? _scrollToVerse;
+
+  late PlanReadingRef? _planReading = widget.planReading;
 
   /// Compare view: several versions of each verse, one after another.
   bool _isComparing = false;
@@ -89,6 +112,11 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     _primaryTranslation = widget.initialTranslation;
     _scrollToVerse = widget.scrollToVerse;
 
+    // Versions can be removed while this chapter stays open underneath.
+    ref.listenManual(bibleTranslationsProvider,
+        (_, installed) => _followInstalledVersions(installed),
+        fireImmediately: true);
+
     // Log initial chapter view to reading history
     _logBibleReference();
   }
@@ -111,7 +139,7 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
             userId: userId,
             book: bookName,
             chapter: _chapter,
-            verseStart: widget.scrollToVerse,
+            verseStart: _scrollToVerse,
             translation: _primaryTranslation,
           ).then((_) {}, onError: (_) {}); // Best-effort — never block UI
     } catch (_) {
@@ -127,6 +155,7 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
       _chapter = chapter;
       _selected.clear();
       _scrollToVerse = null;
+      _followPlan();
     });
     // Reset scroll positions
     if (_primaryScrollController.hasClients) {
@@ -134,6 +163,26 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     }
     // Log navigated chapter to reading history
     _logBibleReference();
+  }
+
+  /// On another chapter of the same plan day, that reading is the one to mark:
+  /// the arrows are as good a way through the day as the button.
+  void _followPlan() {
+    final reading = _planReading;
+    if (reading == null) return;
+    final state = ref.read(planStateProvider(reading.planId));
+    final day = reading.key.day;
+    if (state == null || day < 1 || day > state.schedule.length) return;
+    final at = (bookId: _bookId, chapter: _chapter);
+    if (state.schedule.days[day - 1].elementAtOrNull(reading.key.index) == at) {
+      return;
+    }
+    for (final key in state.readingsOf(day)) {
+      if (state.reading(key) == at) {
+        _planReading = (planId: reading.planId, key: key);
+        return;
+      }
+    }
   }
 
   /// Opens the chapter picker from the title; on a result, jumps there.
@@ -196,6 +245,43 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
 
   // ── Versions ─────────────────────────────────────────────────────────
 
+  /// The versions installed when last looked at, while there were any.
+  List<String> _installed = const [];
+
+  /// Stops using versions that were removed, and fits the selection to those
+  /// left: otherwise a verse only the removed one had stays selected, and would
+  /// be saved with no text. A version added can matter too, by showing that a
+  /// merged last row covers more verses than was known.
+  void _followInstalledVersions(List<String> installed) {
+    if (installed.isEmpty) {
+      // While the Bible database is closed this says nothing.
+      if (ref.read(bibleDatabaseServiceProvider).isOpen) _clearSelection();
+      return;
+    }
+    final removed = {..._installed}.difference({...installed});
+    _installed = installed;
+    if (_selected.isEmpty &&
+        !removed.contains(_primaryTranslation) &&
+        !_compared.any(removed.contains)) {
+      return;
+    }
+    setState(() {
+      if (removed.contains(_primaryTranslation)) {
+        final preferred = ref.read(defaultBibleVersionProvider).toLowerCase();
+        _primaryTranslation = installed.firstWhere(
+          (c) => c.toLowerCase() == preferred,
+          orElse: () => installed.first,
+        );
+      }
+      _compared = [
+        for (final c in _compared)
+          if (!removed.contains(c)) c,
+      ];
+      if (_compared.isEmpty) _isComparing = false;
+      _fitSelection();
+    });
+  }
+
   /// Opens the versions screen. If the user picks a different default there,
   /// the reader switches to it on the way back. Only a change made on that
   /// screen counts, so a chapter opened in another version (from a note's
@@ -242,6 +328,7 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
           if (other != _primaryTranslation) other,
         ];
       }
+      _fitSelection();
     });
   }
 
@@ -254,26 +341,69 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
       } else {
         _compared = [..._compared, code];
       }
+      _fitSelection();
     });
+  }
+
+  /// The chapter as passages, each with every version's wording. Verses are
+  /// compared one by one, except where a version runs several together (The
+  /// Message, TLB, GNT...) or the reader selected several: those are read, and
+  /// compared, as one.
+  List<ComparePassage> _passages(
+    List<String> versions,
+    Set<int> selected,
+    T Function<T>(ProviderListenable<T> provider) read,
+  ) {
+    return buildPassages(
+      versions: [
+        for (final code in versions)
+          read(bibleVerseSpansProvider(
+              (bookId: _bookId, chapter: _chapter, translation: code))),
+      ],
+      // A lone version needs no name over its text.
+      labels: [
+        for (final code in versions)
+          versions.length > 1 ? bibleVersionDisplayName(code) : null,
+      ],
+      selected: selected,
+    );
+  }
+
+  /// Fits the selection to the versions now shown. A verse none of them has is
+  /// no longer on the page; one that a version runs together with others brings
+  /// those along, as tapping it would, so that the reference saved is always
+  /// the reference of the text saved.
+  void _fitSelection() {
+    if (_selected.isEmpty) return;
+    final Iterable<List<int>> rows = _isComparing
+        ? _passages(_compared, const {}, ref.read).map((p) => p.verses)
+        : ref
+            .read(bibleVerseSpansProvider((
+              bookId: _bookId,
+              chapter: _chapter,
+              translation: _primaryTranslation,
+            )))
+            .map((s) => s.verses);
+    final fitted = {
+      for (final verses in rows)
+        if (verses.any(_selected.contains)) ...verses,
+    };
+    _selected
+      ..clear()
+      ..addAll(fitted);
   }
 
   // ── Selection and highlights ─────────────────────────────────────────
 
-  void _toggleVerse(BibleVerseEntity verse) {
+  /// Selects all of [verses], or clears them if they are all selected already.
+  /// Usually one verse; several where a version runs them together or the
+  /// compare view shows them as one passage — read as one, so chosen as one.
+  void _toggleVerses(List<int> verses) {
     setState(() {
-      if (!_selected.remove(verse.verse)) _selected.add(verse.verse);
-    });
-  }
-
-  /// Compare view: selects every verse of [passage], or clears them if they
-  /// are all selected already. A passage is read as one, so it is chosen as
-  /// one.
-  void _togglePassage(ComparePassage passage) {
-    setState(() {
-      if (passage.verses.every(_selected.contains)) {
-        _selected.removeAll(passage.verses);
+      if (verses.every(_selected.contains)) {
+        _selected.removeAll(verses);
       } else {
-        _selected.addAll(passage.verses);
+        _selected.addAll(verses);
       }
     });
   }
@@ -283,30 +413,46 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     setState(_selected.clear);
   }
 
-  /// "Genesis 1:4–6" for the selected verses.
-  String _selectionReference(String bookName) =>
-      '$bookName $_chapter:${formatVerses(_selected)}';
+  /// "Genesis 1:4–6".
+  String _reference(String bookName, Iterable<int> verses) =>
+      '$bookName $_chapter:${formatVerses(verses)}';
 
-  /// The selected verses' text, in order, as one passage.
+  /// The selected verses' text, in order, as one passage, the version it is from
+  /// and the verses it holds: not all that are selected, if that version lacks
+  /// some.
   ///
-  /// Comparing, it is the first version's, read from [passages]: a version
-  /// that runs verses together has no row for most of them, and matching rows
-  /// by number would drop its text.
-  String _selectionText(
-    List<BibleVerseEntity> verses,
+  /// Comparing, that is the version that has most of them, the first shown if
+  /// several do: NIV has no Matthew 17:21, and saving that verse with NIV first
+  /// saved no text at all.
+  ({String text, String version, Set<int> verses}) _selectionSource(
+    List<VerseSpan> spans,
     List<ComparePassage>? passages,
+    List<String> compared,
   ) {
-    if (passages == null) {
-      return [
-        for (final v in verses)
-          if (_selected.contains(v.verse)) v.text,
-      ].join(' ');
+    ({String text, String version, Set<int> verses}) from(
+        List<VerseSpan> spans, String code) {
+      final chosen = [
+        for (final s in spans)
+          if (_selected.any(s.covers)) s,
+      ];
+      return (
+        text: chosen.map((s) => s.text).join(' '),
+        version: code,
+        verses: {for (final s in chosen) ...s.verses},
+      );
     }
-    return [
-      for (final p in passages)
-        for (final span in p.versions.first.spans)
-          if (_selected.any((v) => v >= span.start && v <= span.end)) span.text,
-    ].join(' ');
+
+    // The selection is always one passage: see buildPassages.
+    final passage =
+        passages?.where((p) => p.verses.any(_selected.contains)).firstOrNull;
+    if (passage == null) return from(spans, _primaryTranslation);
+    var best = 0;
+    var most = -1;
+    for (final (i, v) in passage.versions.indexed) {
+      final has = _selected.where((n) => v.spans.any((s) => s.covers(n))).length;
+      if (has > most) (best, most) = (i, has);
+    }
+    return from(passage.versions[best].spans, compared[best]);
   }
 
   /// Highlight writes run one after another. A second tap while one is still
@@ -377,7 +523,8 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
 
   /// "Add to notes": asks where, then puts the verse in the body of a new note
   /// or at the end of an existing one. Not in the title.
-  Future<void> _addVerseToNote(String bookName, ThemeData theme) async {
+  Future<void> _addVerseToNote(String bookName, String version,
+      Set<int> verses, ThemeData theme) async {
     final target = await AddVerseToNoteSheet.show(context, theme: theme);
     if (target == null || !mounted) return;
 
@@ -388,8 +535,8 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     final block = buildBibleVerseBlock(
       book: bookName,
       chapter: _chapter,
-      verses: ([..._selected]..sort()),
-      version: _primaryTranslation,
+      verses: ([...verses]..sort()),
+      version: version,
     );
 
     try {
@@ -432,6 +579,22 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
 
   // ── Build ────────────────────────────────────────────────────────────
 
+  /// "Mark as read" under a plan's reading. It hides itself on any chapter but
+  /// that one.
+  Widget? _planFooter() {
+    final reading = _planReading;
+    if (reading == null) return null;
+    return PlanReadingFooter(
+      reading: reading,
+      bookId: _bookId,
+      chapter: _chapter,
+      onNext: (next, at) {
+        _planReading = next;
+        _navigateToChapter(at.bookId, at.chapter);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final parentTheme = Theme.of(context);
@@ -460,37 +623,11 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     final verses = ref.watch(bibleVersesProvider(
       (bookId: _bookId, chapter: _chapter, translation: listVersion),
     ));
-    // Comparing: the chapter as passages, each with every version's wording.
-    // Verses are compared one by one, except where a version runs several
-    // together (The Message, TLB, GNT...) or the reader selected several —
-    // those are read, and compared, as one.
-    List<ComparePassage>? passages;
-    if (comparing) {
-      final rows = [
-        for (final code in compared)
-          code == listVersion
-              ? verses
-              : ref.watch(bibleVersesProvider(
-                  (bookId: _bookId, chapter: _chapter, translation: code),
-                )),
-      ];
-      final chapterEnd = rows
-          .expand((r) => r)
-          .fold(0, (end, v) => v.verse > end ? v.verse : end);
-      passages = buildPassages(
-        versions: [
-          for (final (i, code) in compared.indexed)
-            spansFor(rows[i], ref.watch(bibleVerseKeyingProvider(code)),
-                chapterEnd: chapterEnd),
-        ],
-        // A lone version needs no name over its text.
-        labels: [
-          for (final code in compared)
-            compared.length > 1 ? bibleVersionDisplayName(code) : null,
-        ],
-        selected: _selected,
-      );
-    }
+    final spans = ref.watch(bibleVerseSpansProvider(
+      (bookId: _bookId, chapter: _chapter, translation: listVersion),
+    ));
+    final passages =
+        comparing ? _passages(compared, _selected, ref.watch) : null;
 
     final autoTheme = parentTheme.copyWith(
       colorScheme: parentTheme.colorScheme.copyWith(
@@ -618,48 +755,43 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
           ),
           body: Stack(
             children: [
-              if (highlightsFailed)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: Material(
-                    color: AppTheme.warning.withValues(alpha: 0.12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: AppTheme.spacing16,
-                          vertical: AppTheme.spacing8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              l10n(context).highlightsCouldntBeLoaded,
-                              style: AppTheme.caption
-                                  .copyWith(color: context.warningText),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => ref.invalidate(
-                              chapterHighlightsProvider(
-                                  (bookId: _bookId, chapter: _chapter)),
-                            ),
-                            style: TextButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8),
-                              minimumSize: const Size(0, 32),
-                              tapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            child: Text(l10n(context).retry),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
               Positioned.fill(
                 child: Column(
                   children: [
+                    if (highlightsFailed)
+                      Material(
+                        color: AppTheme.warning.withValues(alpha: 0.12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: AppTheme.spacing16,
+                              vertical: AppTheme.spacing8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l10n(context).highlightsCouldntBeLoaded,
+                                  style: AppTheme.caption
+                                      .copyWith(color: context.warningText),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => ref.invalidate(
+                                  chapterHighlightsProvider(
+                                      (bookId: _bookId, chapter: _chapter)),
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                  minimumSize: const Size(0, 32),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(l10n(context).retry),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     // Compare view: pick the versions here, and they are laid
                     // out one after another under each verse.
                     if (comparing)
@@ -679,13 +811,20 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
                               scrollController: _primaryScrollController,
                               scrollToVerse: _scrollToVerse,
                               passages: passages,
-                              bottomInset: selecting ? panelRoom : 12,
-                              onPassageTap: _togglePassage,
+                              bookId: _bookId,
+                              chapter: _chapter,
+                              bottomInset: selecting
+                                  ? panelRoom
+                                  : _planReading == null
+                                      ? 12
+                                      : 96,
+                              footer: _planFooter(),
+                              onPassageTap: (p) => _toggleVerses(p.verses),
                             )
                           : FlowingChapterText(
                               bookId: _bookId,
                               chapter: _chapter,
-                              verses: verses,
+                              spans: spans,
                               highlights: highlights,
                               selected: _selected,
                               verseTags: verseTags,
@@ -693,7 +832,8 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
                               scrollController: _primaryScrollController,
                               scrollToVerse: _scrollToVerse,
                               bottomInset: selecting ? panelRoom : 96,
-                              onVerseTap: _toggleVerse,
+                              footer: _planFooter(),
+                              onVerseTap: (s) => _toggleVerses(s.verses),
                             ),
                     ),
                   ],
@@ -723,12 +863,17 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
                 ),
               ],
               if (selecting)
+                // With a top, so that the panel knows how much room there is
+                // above the keyboard and scrolls within it.
                 Positioned(
+                  top: 0,
                   left: 10,
                   right: 10,
                   bottom: 10 + MediaQuery.paddingOf(context).bottom,
-                  child: VerseSelectionPanel(
-                    reference: _selectionReference(bookName),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: VerseSelectionPanel(
+                    reference: _reference(bookName, _selected),
                     bookId: _bookId,
                     chapter: _chapter,
                     selected: {..._selected},
@@ -736,10 +881,26 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
                     onColor: _applyHighlight,
                     onRemoveHighlight: () => _applyHighlight(null),
                     onClose: _clearSelection,
-                    onSaveAsPromise: () => _saveAsPromise(
-                        _selectionReference(bookName),
-                        _selectionText(verses, passages)),
-                    onAddToNotes: () => _addVerseToNote(bookName, theme),
+                    onSaveAsPromise: () {
+                      final from = _selectionSource(spans, passages, compared);
+                      _saveAsPromise(
+                          _reference(bookName, from.verses), from.text);
+                    },
+                    onAddToNotes: () {
+                      final from = _selectionSource(spans, passages, compared);
+                      _addVerseToNote(
+                          bookName, from.version, from.verses, theme);
+                    },
+                    onAddToList: () {
+                      final from = _selectionSource(spans, passages, compared);
+                      addVerseToList(context, ref, (
+                        reference: _reference(bookName, from.verses),
+                        content: from.text,
+                        translation: from.version,
+                        promiseId: null,
+                      ));
+                    },
+                    ),
                   ),
                 ),
             ],

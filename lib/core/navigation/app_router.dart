@@ -59,9 +59,16 @@ import '../../features/groups/presentation/screens/manage_members_screen.dart';
 import '../../features/tags/presentation/screens/tag_management_screen.dart';
 import '../../features/settings/presentation/screens/trash_screen.dart';
 import '../../features/bible/presentation/screens/bible_versions_screen.dart';
+import '../../features/bible/presentation/screens/highlight_colors_screen.dart';
+import '../../features/reading_plans/presentation/screens/plan_complete_screen.dart';
+import '../../features/reading_plans/presentation/screens/reading_plan_screen.dart';
+import '../../features/reading_plans/presentation/screens/reading_plans_screen.dart';
+import '../../features/reading_plans/presentation/screens/start_plan_screen.dart';
+import '../../features/verse_lists/presentation/screens/lock_screen_verses_screen.dart';
+import '../../features/verse_lists/presentation/screens/verse_list_screen.dart';
+import '../../features/verse_lists/presentation/screens/verse_lists_screen.dart';
 import '../../features/feedback/presentation/providers/feedback_notification_provider.dart';
 import '../../features/home/presentation/providers/widget_sync_coordinator.dart';
-import '../services/home_widget_service.dart';
 import '../sync/providers/notification_handler_provider.dart';
 import '../sync/providers/push_notification_providers.dart';
 import '../../features/feedback/presentation/screens/feedback_list_screen.dart';
@@ -72,6 +79,7 @@ import '../../features/social/presentation/screens/shared_with_me_screen.dart';
 import '../../features/notes/presentation/screens/public_note_viewer_screen.dart';
 import '../../features/habits/presentation/screens/habits_screen.dart';
 import '../../shared/widgets/app_scaffold.dart';
+import 'external_links.dart';
 import 'navigator_keys.dart';
 import '../../features/social/presentation/screens/people_directory_screen.dart';
 
@@ -166,22 +174,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshNotifier.notify();
   });
 
+  // Who was signed in when last asked, to tell a page left open by a session
+  // that ended from a link followed while signed out.
+  String? signedInAs;
+
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: Routes.splash,
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
-      final location = state.matchedLocation;
-      final fullUri = state.uri.toString();
-
-      // Home-screen widget taps arrive as `selah://widget/...`. Flutter's
-      // platform deep-link handling forwards the raw URI to the router (which
-      // can't match a scheme'd location), so translate it to an in-app path
-      // here. This also covers the case where the OS, not the home_widget
-      // plugin, delivers the launch URI.
-      if (state.uri.scheme == 'selah') {
-        return HomeWidgetService.widgetUriToAppPath(state.uri) ?? Routes.home;
-      }
+      // Flutter hands the router the links that open the app as they are:
+      // `selah://widget/...` for a widget tap, `https://selahapp.in/...` for a
+      // web link. Neither is one of our paths as it stands.
+      //
+      // This runs once per link, so the checks below are made on the path it
+      // opens: answering with that path here would let it past the sign-in.
+      final opened = state.uri.hasScheme
+          ? ExternalLinks.open(state.uri, toRouter: true) ??
+              (state.uri.scheme == 'selah' ? Routes.home : null)
+          : null;
+      final location =
+          opened == null ? state.matchedLocation : Uri.parse(opened).path;
+      final fullUri = opened ?? state.uri.toString();
 
       // Never redirect away from the splash screen — it handles its own
       // navigation after performing auth / profile checks.
@@ -190,11 +204,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // Public share deeplinks bypass the auth guard so recipients without
       // an account can open view-only note links. The viewer screen calls
       // the unauthenticated `/v1/public/notes/:token` endpoint directly.
-      if (location.startsWith('/share/')) return null;
+      if (location.startsWith('/share/')) return opened;
 
       // Shared-prayer links are view-only for anyone, signed in or not: the
       // screen shows a read-only preview unless the prayer is already theirs.
-      if (location.startsWith('/social/share/')) return null;
+      if (location.startsWith('/social/share/')) return opened;
 
       // A user "exists" if a token was ever stored, regardless of expiry.
       // Token refresh is handled by the sync/API layer.
@@ -202,13 +216,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final isAuthRoute = location.startsWith('/auth') ||
           location == Routes.onboarding;
       final isCompleteProfileRoute = location == Routes.completeProfile;
+      final pendingLink = ref.read(pendingDeepLinkProvider);
+      final leftBy = hasUser ? null : signedInAs;
+      signedInAs = authService.currentUserId;
+
+      // A tab is where the app opens anyway, unless a link asked for it. The
+      // profile screen would lead back to itself.
+      final worthSaving = opened != null ||
+          (!_isDefaultRoute(location) && !isCompleteProfileRoute);
 
       // No user? Save deep link destination and send to login/onboarding.
       if (!hasUser && !isAuthRoute) {
         // Save the intended destination so we can resume after login.
-        if (!_isDefaultRoute(location)) {
-          ref.read(pendingDeepLinkProvider.notifier).state = fullUri;
-        }
+        if (worthSaving) pendingLink.save(fullUri, leftBy: leftBy);
         final hasSeenOnboarding =
             prefs.getBool('has_seen_onboarding') ?? false;
         return hasSeenOnboarding ? Routes.login : Routes.onboarding;
@@ -216,12 +236,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       // Has user but on auth route? Resume pending deep link or go home.
       if (hasUser && isAuthRoute) {
-        final pending = ref.read(pendingDeepLinkProvider);
-        if (pending != null) {
-          ref.read(pendingDeepLinkProvider.notifier).state = null;
-          return pending;
+        // The profile first: the pending link is opened once that is done.
+        if (ref.read(profileCompleteProvider) == false) {
+          return Routes.completeProfile;
         }
-        return Routes.home;
+        return pendingLink.take(signedInAs) ?? Routes.home;
       }
 
       // Has user: check profile completeness.
@@ -230,9 +249,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         if (profileComplete == false) {
           // Preserve the pending deep link while completing profile,
           // but don't overwrite an existing pending link from the auth step.
-          final existing = ref.read(pendingDeepLinkProvider);
-          if (existing == null && !_isDefaultRoute(location)) {
-            ref.read(pendingDeepLinkProvider.notifier).state = fullUri;
+          if (worthSaving && !pendingLink.isFor(signedInAs)) {
+            pendingLink.save(fullUri);
           }
           return Routes.completeProfile;
         }
@@ -243,16 +261,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (hasUser && isCompleteProfileRoute) {
         final profileComplete = ref.read(profileCompleteProvider);
         if (profileComplete == true) {
-          final pending = ref.read(pendingDeepLinkProvider);
-          if (pending != null) {
-            ref.read(pendingDeepLinkProvider.notifier).state = null;
-            return pending;
-          }
-          return Routes.home;
+          return pendingLink.take(signedInAs) ?? Routes.home;
         }
       }
 
-      return null;
+      return opened;
     },
     routes: [
       // Splash (initial route)
@@ -451,6 +464,14 @@ StatefulShellBranch _homeBranch() {
                 path: 'bible-versions',
                 builder: (_, _) => const BibleVersionsScreen(),
               ),
+              GoRoute(
+                path: 'highlight-colors',
+                builder: (_, _) => const HighlightColorsScreen(),
+              ),
+              GoRoute(
+                path: 'lock-screen-verses',
+                builder: (_, _) => const LockScreenVersesScreen(),
+              ),
               // Feedback (v22)
               GoRoute(
                 path: 'feedback',
@@ -611,27 +632,45 @@ StatefulShellBranch _bibleBranch() {
         routes: [
           GoRoute(
             path: 'chapter',
-            builder: (context, state) {
-              final bookId =
-                  int.parse(state.uri.queryParameters['bookId']!);
-              final chapter =
-                  int.parse(state.uri.queryParameters['chapter']!);
-              final translation =
-                  state.uri.queryParameters['translation'] ?? 'KJV';
-              final verseParam = state.uri.queryParameters['verse'];
-              final verse =
-                  verseParam != null ? int.tryParse(verseParam) : null;
-              return BibleChapterScreen(
-                bookId: bookId,
-                chapter: chapter,
-                initialTranslation: translation,
-                scrollToVerse: verse,
-              );
-            },
+            builder: (_, state) => BibleChapterScreen.fromLink(state.uri),
           ),
           GoRoute(
             path: 'history',
             builder: (_, _) => const BibleHistoryScreen(),
+          ),
+          GoRoute(
+            path: 'plans',
+            builder: (_, _) => const ReadingPlansScreen(),
+            routes: [
+              GoRoute(
+                path: 'new',
+                builder: (_, state) => StartPlanScreen(
+                    templateKey: state.uri.queryParameters['template']),
+              ),
+              GoRoute(
+                path: ':planId',
+                builder: (_, state) => ReadingPlanScreen(
+                    planId: state.pathParameters['planId']!),
+                routes: [
+                  GoRoute(
+                    path: 'complete',
+                    builder: (_, state) => PlanCompleteScreen(
+                        planId: state.pathParameters['planId']!),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          GoRoute(
+            path: 'lists',
+            builder: (_, _) => const VerseListsScreen(),
+            routes: [
+              GoRoute(
+                path: ':listId',
+                builder: (_, state) =>
+                    VerseListScreen(listId: state.pathParameters['listId']!),
+              ),
+            ],
           ),
           GoRoute(
             path: 'memorization',

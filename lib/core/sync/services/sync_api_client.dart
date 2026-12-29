@@ -168,7 +168,10 @@ abstract class SyncApiClient {
   /// Per spec section 5.3:
   /// Server returns cursor and operations.
   /// Client applies ops in order and updates cursor.
-  Future<PullResponse> pullOperations({String? cursor});
+  ///
+  /// [types] limits it to those entity types (comma separated). A cursor
+  /// belongs to the set of types it was made with.
+  Future<PullResponse> pullOperations({String? cursor, String? types});
 
   /// Subscribe to real-time updates
   ///
@@ -258,7 +261,8 @@ class HttpSyncApiClient implements SyncApiClient {
   }
 
   @override
-  Future<PullResponse> pullOperations({String? cursor}) async {
+  Future<PullResponse> pullOperations(
+      {String? cursor, String? types}) async {
     // GET /v1/sync/pull?cursor=abc123
     // Response:
     // {
@@ -409,7 +413,8 @@ class MockSyncApiClient implements SyncApiClient {
 
 
   @override
-  Future<PullResponse> pullOperations({String? cursor}) async {
+  Future<PullResponse> pullOperations(
+      {String? cursor, String? types}) async {
     if (!_connected) {
       throw const SyncApiException(
         code: 'OFFLINE',

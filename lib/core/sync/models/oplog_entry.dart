@@ -74,7 +74,12 @@ enum OplogEntityType {
   bibleHighlight,
   // Flutter-only pending Worker support, like bibleHighlight.
   bibleVerseNote,
-  habitLog;
+  habitLog,
+  highlightPalette,
+  verseList,
+  verseListItem,
+  readingPlan,
+  readingPlanProgress;
 
   String toDbValue() {
     switch (this) {
@@ -154,6 +159,16 @@ enum OplogEntityType {
         return 'bible_verse_note';
       case OplogEntityType.habitLog:
         return 'habit_log';
+      case OplogEntityType.highlightPalette:
+        return 'highlight_palette';
+      case OplogEntityType.verseList:
+        return 'verse_list';
+      case OplogEntityType.verseListItem:
+        return 'verse_list_item';
+      case OplogEntityType.readingPlan:
+        return 'reading_plan';
+      case OplogEntityType.readingPlanProgress:
+        return 'reading_plan_progress';
     }
   }
 
@@ -235,6 +250,16 @@ enum OplogEntityType {
         return OplogEntityType.bibleVerseNote;
       case 'habit_log':
         return OplogEntityType.habitLog;
+      case 'highlight_palette':
+        return OplogEntityType.highlightPalette;
+      case 'verse_list':
+        return OplogEntityType.verseList;
+      case 'verse_list_item':
+        return OplogEntityType.verseListItem;
+      case 'reading_plan':
+        return OplogEntityType.readingPlan;
+      case 'reading_plan_progress':
+        return OplogEntityType.readingPlanProgress;
       default:
         throw ArgumentError('Unknown entity type: $value');
     }

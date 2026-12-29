@@ -115,6 +115,21 @@ final bibleVerseKeyingProvider =
   return stats == null ? VerseKeying.single : classifyKeying(stats);
 });
 
+/// A chapter's rows in one version, each with the verses it covers: "1–2" where
+/// the version runs them together, a single verse otherwise.
+final bibleVerseSpansProvider = Provider.family<List<VerseSpan>,
+    ({int bookId, int chapter, String translation})>((ref, params) {
+  final rows = ref.watch(bibleVersesProvider(params));
+  final keying = ref.watch(bibleVerseKeyingProvider(params.translation));
+  // Only a version filed by first verse needs to know where the chapter ends.
+  final chapterEnd = keying == VerseKeying.first
+      ? ref
+          .watch(bibleRepositoryProvider)
+          .getChapterEnd(bookId: params.bookId, chapter: params.chapter)
+      : null;
+  return spansFor(rows, keying, chapterEnd: chapterEnd ?? 0);
+});
+
 /// Available translations in the database.
 final bibleTranslationsProvider = Provider<List<String>>((ref) {
   final repo = ref.watch(bibleRepositoryProvider);
@@ -179,13 +194,30 @@ final bibleVersionStatesProvider =
           .toList());
 });
 
-/// The code of the user's chosen default translation (e.g. 'NKJV').
+/// The version to open a chapter in. Waits for the version list: until that has
+/// been read the default is a stand-in (NKJV), so a chapter opened right after
+/// launch came up in the wrong version. Pass `ref.read`.
+Future<String> loadDefaultBibleVersion(
+    T Function<T>(ProviderListenable<T> provider) read) async {
+  if (!read(bibleVersionStatesProvider).hasValue) {
+    try {
+      await read(bibleVersionStatesProvider.future);
+    } catch (_) {
+      // Unreadable list: open in the stand-in rather than not at all.
+    }
+  }
+  return read(defaultBibleVersionProvider);
+}
+
+/// The code of the user's chosen default translation (e.g. 'NKJV'), or of an
+/// installed one while that is not installed: it would open an empty chapter.
 /// Falls back to 'NKJV' if no default has been set yet.
 final defaultBibleVersionProvider = Provider<String>((ref) {
   final versions = ref.watch(bibleVersionStatesProvider).valueOrNull ?? [];
-  return versions.firstWhere((v) => v.isDefault, orElse: () {
-    // Fallback: first downloaded version, then first available, then NKJV.
-    final downloaded = versions.where((v) => v.isDownloaded).toList();
+  final downloaded = versions.where((v) => v.isDownloaded);
+  // While the Bible is closed nothing counts as downloaded.
+  return (downloaded.isEmpty ? versions : downloaded)
+      .firstWhere((v) => v.isDefault, orElse: () {
     if (downloaded.isNotEmpty) return downloaded.first;
     if (versions.isNotEmpty) return versions.first;
     return const BibleVersionInfo(

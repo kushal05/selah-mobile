@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -9,7 +10,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../l10n/l10n.dart';
 import '../../data/bible_paragraph_data.dart';
 import '../../domain/models/bible_highlight_entity.dart';
-import '../../domain/models/bible_verse_entity.dart';
+import '../../domain/services/verse_spans.dart';
 import '../providers/bible_chapter_providers.dart';
 import '../providers/bible_reader_preferences.dart';
 
@@ -22,11 +23,17 @@ import '../providers/bible_reader_preferences.dart';
 class FlowingChapterText extends ConsumerStatefulWidget {
   final int bookId;
   final int chapter;
-  final List<BibleVerseEntity> verses;
+
+  /// The version's rows. One that runs verses together is numbered "1–2", and
+  /// is selected and marked as a whole.
+  final List<VerseSpan> spans;
   final List<BibleHighlightEntity> highlights;
   final Set<int> selected;
   final ScrollController scrollController;
   final int? scrollToVerse;
+
+  /// Shown after the last verse.
+  final Widget? footer;
 
   /// Room under the text, for the selection panel that may cover it.
   final double bottomInset;
@@ -34,19 +41,20 @@ class FlowingChapterText extends ConsumerStatefulWidget {
   /// Tags your notes have put on these verses, by verse number.
   final Map<int, Set<String>> verseTags;
   final void Function(String tagId)? onTagTap;
-  final void Function(BibleVerseEntity verse) onVerseTap;
+  final void Function(VerseSpan span) onVerseTap;
 
   const FlowingChapterText({
     super.key,
     required this.bookId,
     required this.chapter,
-    required this.verses,
+    required this.spans,
     required this.highlights,
     required this.selected,
     required this.scrollController,
     required this.onVerseTap,
     this.scrollToVerse,
     this.bottomInset = 96,
+    this.footer,
     this.verseTags = const {},
     this.onTagTap,
   });
@@ -56,7 +64,9 @@ class FlowingChapterText extends ConsumerStatefulWidget {
 }
 
 class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
-  final _textKey = GlobalKey();
+  /// One key per paragraph, by its first verse, for scrolling to a verse in it.
+  final _blockKeys = <int, GlobalKey>{};
+
   /// One recogniser per verse (and per tag on it), kept between builds. They
   /// were disposed and rebuilt on every build, so a rebuild in the middle of a
   /// tap (a stream update, the flash timer) cancelled that tap.
@@ -65,26 +75,39 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
   TapGestureRecognizer _tap(String key, VoidCallback onTap) =>
       (_recognizers[key] ??= TapGestureRecognizer())..onTap = onTap;
 
-  /// Where each verse starts in the text, for scrolling to it.
-  final _offsets = <int, int>{};
+  /// The embedded widgets (verse numbers, note markers), kept between builds.
+  /// The text compares them by identity: a new one, however alike, makes it lay
+  /// the whole chapter out again. So nothing that changes while reading may be
+  /// baked into one; the selection reaches a number through [_Selection].
+  final _embedded = <Object, WidgetSpan>{};
+  Object? _embeddedStyle;
+
+  void _tapStart(int start) {
+    final span = widget.spans.where((s) => s.start == start).firstOrNull;
+    if (span != null) widget.onVerseTap(span);
+  }
+
+  /// Where each verse starts, for scrolling to it: its paragraph (by first
+  /// verse) and the offset in that paragraph's text.
+  final _offsets = <int, ({int block, int at})>{};
   int? _flashingVerse;
+
+  /// The verse still to scroll to. Kept until the chapter is laid out for good:
+  /// opened from the lock screen, the app may still be opening the Bible or
+  /// reading where the paragraphs fall.
+  int? _target;
 
   @override
   void initState() {
     super.initState();
-    if (widget.scrollToVerse != null) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _scrollToAndFlash(widget.scrollToVerse!));
-    }
+    _target = widget.scrollToVerse;
   }
 
   @override
   void didUpdateWidget(FlowingChapterText old) {
     super.didUpdateWidget(old);
-    if (widget.scrollToVerse != null &&
-        widget.scrollToVerse != old.scrollToVerse) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _scrollToAndFlash(widget.scrollToVerse!));
+    if (widget.scrollToVerse != old.scrollToVerse) {
+      _target = widget.scrollToVerse;
     }
   }
 
@@ -102,11 +125,14 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
   }
 
   void _scrollToAndFlash(int verse) {
+    if (!mounted) return;
     final offset = _offsets[verse];
-    final render = _textKey.currentContext?.findRenderObject();
+    final block = _blockKeys[offset?.block]?.currentContext;
+    final render = block?.findRenderObject();
     if (offset != null && render is RenderParagraph && mounted) {
-      final caret = render.getOffsetForCaret(TextPosition(offset: offset), Rect.zero);
-      final scrollable = Scrollable.maybeOf(_textKey.currentContext!);
+      final caret =
+          render.getOffsetForCaret(TextPosition(offset: offset.at), Rect.zero);
+      final scrollable = Scrollable.maybeOf(block!);
       final viewport = scrollable?.context.findRenderObject();
       if (viewport is RenderBox) {
         final top = render.localToGlobal(Offset.zero, ancestor: viewport).dy;
@@ -127,9 +153,12 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
     });
   }
 
-  BibleHighlightEntity? _highlightFor(int verse) {
-    for (final h in widget.highlights) {
-      if (h.coversVerse(verse)) return h;
+  /// The highlight on any verse of [span], the earliest verse first.
+  BibleHighlightEntity? _highlightFor(VerseSpan span) {
+    for (var v = span.start; v <= span.end; v++) {
+      for (final h in widget.highlights) {
+        if (h.coversVerse(v)) return h;
+      }
     }
     return null;
   }
@@ -155,8 +184,14 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
     _offsets.clear();
 
     // Where paragraphs open; one block until the data is read, and when it is missing.
-    final paragraphStarts = (ref.watch(bibleParagraphDataProvider).valueOrNull ??
-            BibleParagraphData.empty)
+    final paragraphs = ref.watch(bibleParagraphDataProvider);
+    final target = _target;
+    if (target != null && widget.spans.isNotEmpty && !paragraphs.isLoading) {
+      _target = null;
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _scrollToAndFlash(target));
+    }
+    final paragraphStarts = (paragraphs.valueOrNull ?? BibleParagraphData.empty)
         .startsFor(widget.bookId, widget.chapter);
 
     final base = TextStyle(
@@ -167,25 +202,40 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
       color: theme.colorScheme.onSurface,
     );
 
-    final spans = <InlineSpan>[];
+    // The number, the note marker and the tags sit between the verses, off
+    // the highlight's pastel, so they keep the page's own colours. Only the
+    // verse's words are painted on the highlight and go dark.
+    final accent = theme.colorScheme.primary;
+    final markerColor = theme.colorScheme.onSurfaceVariant;
+    final embeddedStyle = (numberSize, accent, markerColor);
+    if (_embeddedStyle != embeddedStyle) {
+      _embedded.clear();
+      _embeddedStyle = embeddedStyle;
+    }
+
+    // Each paragraph is a text of its own. Any change to a text, even one
+    // verse's colour, makes the engine build all of it again, which for a whole
+    // chapter was slow enough to feel when selecting a verse.
+    final blocks = <({int first, List<InlineSpan> spans})>[];
+    var spans = <InlineSpan>[];
     var at = 0; // plain-text offset: a WidgetSpan counts as one character
 
-    for (final verse in widget.verses) {
-      final n = verse.verse;
-      // A paragraph ends the line and leaves a short gap: a second, half-size
-      // line break. Both count as characters for the verse offsets below.
-      if (spans.isNotEmpty && paragraphStarts.contains(n)) {
-        spans.add(const TextSpan(text: '\n'));
-        spans.add(TextSpan(
-          text: '\n',
-          style: TextStyle(fontSize: bodySize * 0.5, height: 1),
-        ));
-        at += 2;
+    for (final verse in widget.spans) {
+      final n = verse.start;
+      // A row of several verses belongs where its first verse does, but opens a
+      // paragraph if one starts anywhere in it.
+      if (blocks.isEmpty || verse.verses.any(paragraphStarts.contains)) {
+        spans = [];
+        at = 0;
+        blocks.add((first: n, spans: spans));
       }
-      final highlight = _highlightFor(n);
-      final isSelected = widget.selected.contains(n);
-      final isFlashing = _flashingVerse == n;
-      _offsets[n] = at;
+      final highlight = _highlightFor(verse);
+      final isSelected = widget.selected.any(verse.covers);
+      final flashing = _flashingVerse;
+      final isFlashing = flashing != null && verse.covers(flashing);
+      for (final v in verse.verses) {
+        _offsets[v] = (block: blocks.last.first, at: at);
+      }
 
       final tap = _tap('v$n', () => widget.onVerseTap(verse));
       // On a highlight the words are dark on a pastel, so the underline that
@@ -201,37 +251,16 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
       }
       // A highlight is a pastel in both themes, so its text goes dark.
       final ink = highlight != null ? AppTheme.onHighlight : null;
-      // The number, the note marker and the tags sit between the verses, off
-      // the highlight's pastel, so they keep the page's own colours. Only the
-      // verse's words are painted on the highlight and go dark.
-      final accent = theme.colorScheme.primary;
 
       if (showNumbers) {
-        spans.add(WidgetSpan(
+        spans.add(_embedded[(n, verse.end)] ??= WidgetSpan(
           alignment: PlaceholderAlignment.top,
-          child: Semantics(
-            button: true,
-            selected: isSelected,
-            label: l10n(context).noteOnVerse('$n'),
-            excludeSemantics: true,
-            onTap: () => widget.onVerseTap(verse),
-            child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => widget.onVerseTap(verse),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 4, end: 3),
-              child: Text(
-                '$n',
-                style: TextStyle(
-                  fontSize: numberSize,
-                  fontWeight: FontWeight.w700,
-                  color: accent,
-                  height: 1.1,
-                  fontFamily: null,
-                ),
-              ),
-            ),
-          ),
+          child: _VerseNumber(
+            start: n,
+            end: verse.end,
+            size: numberSize,
+            color: accent,
+            onTap: () => _tapStart(n),
           ),
         ));
         at += 1;
@@ -252,22 +281,24 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
       ));
       at += text.length;
 
-      if (noted.contains(n)) {
-        spans.add(WidgetSpan(
+      if (noted.any(verse.covers)) {
+        spans.add(_embedded['note'] ??= WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: Padding(
             padding: const EdgeInsets.only(right: 4),
             child: Icon(
               Icons.sticky_note_2_outlined,
               size: 14,
-              color: theme.colorScheme.onSurfaceVariant,
+              color: markerColor,
             ),
           ),
         ));
         at += 1;
       }
 
-      final tags = (widget.verseTags[n] ?? const <String>{})
+      final tags = {
+        for (final v in verse.verses) ...?widget.verseTags[v],
+      }
           .where((id) => tagNames[id] != null)
           .toList()
         ..sort();
@@ -290,6 +321,10 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
       }
     }
 
+    // Half a line of text, growing with the system text size as the text does.
+    final paragraphGap =
+        MediaQuery.textScalerOf(context).scale(bodySize * 0.5);
+
     return SingleChildScrollView(
       controller: widget.scrollController,
       padding: EdgeInsets.fromLTRB(22, 8, 22, widget.bottomInset),
@@ -297,7 +332,7 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 8),
-          if (widget.verses.isEmpty)
+          if (widget.spans.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
@@ -306,12 +341,96 @@ class _FlowingChapterTextState extends ConsumerState<FlowingChapterText> {
               ),
             )
           else
-            Text.rich(
-              TextSpan(children: spans),
-              key: _textKey,
-              style: base,
+            _Selection(
+              verses: {...widget.selected},
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (i, block) in blocks.indexed) ...[
+                    if (i > 0) SizedBox(height: paragraphGap),
+                    // Its own layer, so scrolling moves the drawn text instead
+                    // of drawing the chapter again on every frame.
+                    RepaintBoundary(
+                      child: Text.rich(
+                        TextSpan(children: block.spans),
+                        key: _blockKeys[block.first] ??= GlobalKey(),
+                        style: base,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
+          ?widget.footer,
         ],
+      ),
+    );
+  }
+}
+
+/// The selected verses, for the numbers inside the text. A number depends on its
+/// own row only, so selecting a verse rebuilds that number and not all of them.
+class _Selection extends InheritedModel<VerseSpan> {
+  final Set<int> verses;
+
+  const _Selection({required this.verses, required super.child});
+
+  static bool selects(BuildContext context, VerseSpan span) =>
+      InheritedModel.inheritFrom<_Selection>(context, aspect: span)!
+          .verses
+          .any(span.covers);
+
+  @override
+  bool updateShouldNotify(_Selection old) => !setEquals(verses, old.verses);
+
+  @override
+  bool updateShouldNotifyDependent(_Selection old, Set<VerseSpan> spans) =>
+      spans.any((s) => verses.any(s.covers) != old.verses.any(s.covers));
+}
+
+/// The small raised number in front of a verse, "1–2" for verses run together.
+class _VerseNumber extends StatelessWidget {
+  final int start;
+  final int end;
+  final double size;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _VerseNumber({
+    required this.start,
+    required this.end,
+    required this.size,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final span = VerseSpan(start, end, '');
+    return Semantics(
+      button: true,
+      selected: _Selection.selects(context, span),
+      label: start == end
+          ? l10n(context).noteOnVerse(span.label)
+          : l10n(context).noteOnVerses(span.label),
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 4, end: 3),
+          child: Text(
+            span.label,
+            style: TextStyle(
+              fontSize: size,
+              fontWeight: FontWeight.w700,
+              color: color,
+              height: 1.1,
+              fontFamily: null,
+            ),
+          ),
+        ),
       ),
     );
   }

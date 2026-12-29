@@ -107,6 +107,33 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
     return '${p[0].toUpperCase()}${p.substring(1)} Device';
   }
 
+  /// Before [userId] signs in: removes what another user left on this phone.
+  ///
+  /// Signing out removes it, but a session the server ends does not, so that
+  /// the same user can sign in again and still send what was waiting. For
+  /// anyone else it would show up, and be sent, as theirs.
+  Future<void> prepareFor(String userId) async {
+    final db = _ref.read(syncDatabaseProvider);
+    final owner = _ref.read(authServiceProvider).lastUserId;
+    if (owner == null ? await db.holdsOnlyOthersData(userId) : owner != userId) {
+      await _cancelPrayerReminders();
+      await db.clearAllUserData();
+      SyncClock.reset();
+    }
+  }
+
+  /// Before the prayers are removed: afterwards nothing knows their reminders,
+  /// which would go on showing the titles to whoever has the phone.
+  Future<void> _cancelPrayerReminders() async {
+    try {
+      final db = _ref.read(syncDatabaseProvider);
+      final ids = [for (final p in await db.select(db.prayers).get()) p.id];
+      await _ref.read(prayerReminderServiceProvider).cancelReminders(ids);
+    } catch (e) {
+      debugPrint('Cancelling prayer reminders failed: $e');
+    }
+  }
+
   Future<bool> login(LoginRequest request) async {
     state = const AsyncValue.loading();
     try {
@@ -140,11 +167,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
           userId: user['id'] as String,
         );
 
-        final authService = _ref.read(authServiceProvider);
-        await authService.saveToken(authToken);
-
-        // Update current user ID
-        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
+        await prepareFor(authToken.userId);
 
         // Check profile completeness from the server response first,
         // so it works even on a fresh device with no local DB data.
@@ -155,6 +178,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
             serverUsername.isNotEmpty && serverDisplayName.isNotEmpty;
         _ref.read(profileCompleteProvider.notifier).state =
             isCompleteFromServer;
+
+        // Last: the router moves on as soon as there is a token, and has to
+        // know by then whether the profile still needs completing.
+        await _ref.read(authServiceProvider).saveToken(authToken);
+        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
 
         // Kick off post-login sync in the background — server already
         // returned profile completeness inline, so we don't block nav.
@@ -217,10 +245,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
           userId: user['id'] as String,
         );
 
-        final authService = _ref.read(authServiceProvider);
-        await authService.saveToken(authToken);
-
-        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
+        await prepareFor(authToken.userId);
 
         // Check profile completeness from the server response first.
         final serverUsername = (user['username'] as String?)?.trim() ?? '';
@@ -230,6 +255,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
             serverUsername.isNotEmpty && serverDisplayName.isNotEmpty;
         _ref.read(profileCompleteProvider.notifier).state =
             isCompleteFromServer;
+
+        // Last: the router moves on as soon as there is a token, and has to
+        // know by then whether the profile still needs completing.
+        await _ref.read(authServiceProvider).saveToken(authToken);
+        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
 
         // Kick off post-register sync in the background.
         // ignore: discarded_futures
@@ -315,10 +345,7 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
           userId: user['id'] as String,
         );
 
-        final authService = _ref.read(authServiceProvider);
-        await authService.saveToken(authToken);
-
-        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
+        await prepareFor(authToken.userId);
 
         // Check profile completeness from server response
         final serverUsername = (user['username'] as String?)?.trim() ?? '';
@@ -328,6 +355,11 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
             serverUsername.isNotEmpty && serverDisplayName.isNotEmpty;
         _ref.read(profileCompleteProvider.notifier).state =
             isCompleteFromServer;
+
+        // Last: the router moves on as soon as there is a token, and has to
+        // know by then whether the profile still needs completing.
+        await _ref.read(authServiceProvider).saveToken(authToken);
+        _ref.read(currentUserIdProvider.notifier).state = authToken.userId;
 
         // Kick off post-login sync in the background. We deliberately do
         // NOT await this — the server already returned profile completeness
@@ -459,13 +491,29 @@ class AuthNotifier extends StateNotifier<AsyncValue<void>> {
       // Clear all local user data and reset sync cursor so the next
       // login starts with a fresh pull from the server.
       final db = _ref.read(syncDatabaseProvider);
+      await _cancelPrayerReminders();
       await db.clearAllUserData();
-      await authService.clearToken();
     } catch (e) {
       debugPrint('Logout cleanup failed: $e');
     }
+    // On its own: with the token left behind the app looks signed in but still
+    // starting up, and the lock screen keeps this user's verses.
+    try {
+      await _ref.read(authServiceProvider).clearToken();
+    } catch (e) {
+      debugPrint('Clearing the token failed: $e');
+    }
+    // Again, for a sync that started after the wipe while the token was still
+    // there. Not in the other order: closing the app in between would leave this
+    // user's data for the next one.
+    try {
+      await _ref.read(syncDatabaseProvider).clearAllUserData();
+    } catch (e) {
+      debugPrint('Second logout cleanup failed: $e');
+    }
     _ref.read(currentUserIdProvider.notifier).state = 'default-user-id';
     _ref.read(profileCompleteProvider.notifier).state = null;
+    _ref.read(pendingDeepLinkProvider).clear();
     // Outside the try, with the other resets: the offset was learnt from this
     // account's server, and the next sign-in may not be the same one.
     SyncClock.reset();

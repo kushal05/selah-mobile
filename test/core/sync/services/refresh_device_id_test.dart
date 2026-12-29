@@ -15,14 +15,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:notify/core/database/sync_database.dart';
 import 'package:notify/core/sync/config/sync_config.dart';
 import 'package:notify/core/sync/providers/sync_providers.dart';
 import 'package:notify/core/sync/services/api_interceptor.dart';
 import 'package:notify/core/sync/services/auth_service.dart';
+import 'package:notify/core/sync/services/http_sync_client.dart';
 
 /// Answers a refresh with a fresh pair and remembers each request body.
 class _RefreshServer extends http.BaseClient {
   final bodies = <Map<String, dynamic>>[];
+  final pulls = <Uri>[];
+  var status = 200;
+  Future<void> Function()? beforeAnswer;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -37,8 +42,17 @@ class _RefreshServer extends http.BaseClient {
               .millisecondsSinceEpoch,
         },
       };
+      await beforeAnswer?.call();
       return http.StreamedResponse(
-          Stream.value(utf8.encode(jsonEncode(tokens))), 200,
+          Stream.value(utf8.encode(jsonEncode(tokens))), status,
+          request: request);
+    }
+    if (request.url.path.endsWith('/pull')) {
+      pulls.add(request.url);
+      return http.StreamedResponse(
+          Stream.value(utf8.encode(
+              '{"cursor":"5_x","operations":[],"batchSize":1,"hasMore":false}')),
+          200,
           request: request);
     }
     return http.StreamedResponse(Stream.value(utf8.encode('{}')), 200,
@@ -120,5 +134,56 @@ void main() {
     // Stored after the interceptor was built, as on a first launch.
     await prefs.setString('sync_device_id', 'device-later');
     expect(resolve?.call(), 'device-later');
+  });
+
+  test('a refresh answered after signing out changes nothing', () async {
+    for (final status in [200, 401]) {
+      for (final next in [null, 'user-2']) {
+        await auth.saveToken(AuthToken(
+          accessToken: 'old-access',
+          refreshToken: 'old-refresh',
+          expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          userId: 'user-1',
+        ));
+        server
+          ..status = status
+          ..beforeAnswer = () async {
+            await auth.clearToken();
+            if (next == null) return;
+            await auth.saveToken(AuthToken(
+              accessToken: 'theirs',
+              refreshToken: 'their-refresh',
+              expiresAt: DateTime.now().add(const Duration(hours: 1)),
+              userId: next,
+            ));
+          };
+        expect(await interceptor().refreshAccessToken(), isFalse);
+        expect(auth.currentToken?.userId, next, reason: '$status');
+        expect(auth.currentToken?.refreshToken,
+            next == null ? null : 'their-refresh');
+      }
+    }
+  });
+
+  test('a pull says which schema the app has, and the types it wants', () async {
+    await auth.saveToken(AuthToken(
+      accessToken: 'a',
+      refreshToken: 'r',
+      expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      userId: 'user-1',
+    ));
+    final api = interceptor();
+    final client = HttpSyncClient(
+        config: api.config, authService: auth, interceptor: api, deviceId: 'd');
+    await client.pullOperations(cursor: '5_x', types: 'verse_list');
+    await client.pullOperations(cursor: '5_x');
+    final [first, second] =
+        server.pulls.map((u) => u.queryParameters).toList();
+    expect(first, containsPair('types', 'verse_list'));
+    expect(first, containsPair('cursor', '5_x'));
+    expect(first, containsPair('schema', '${SyncDatabase.currentSchemaVersion}'));
+    expect(SyncDatabase.currentSchemaVersion, greaterThanOrEqualTo(42));
+    expect(second.containsKey('types'), isFalse);
+    expect(second, contains('schema'));
   });
 }

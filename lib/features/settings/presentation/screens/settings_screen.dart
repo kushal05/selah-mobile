@@ -110,6 +110,18 @@ class SettingsScreen extends ConsumerWidget {
                 subtitle: l10n(context).downloadOrRemoveBibleTranslations,
                 onTap: () => context.push(Routes.bibleVersions),
               ),
+              _SettingsTile(
+                icon: Icons.palette_outlined,
+                title: l10n(context).highlightColors,
+                subtitle: l10n(context).highlightColorsSubtitle,
+                onTap: () => context.push(Routes.highlightColors),
+              ),
+              _SettingsTile(
+                icon: Icons.screen_lock_portrait_outlined,
+                title: l10n(context).lockScreenVerses,
+                subtitle: l10n(context).lockScreenVersesSubtitle,
+                onTap: () => context.push(Routes.lockScreenVerses),
+              ),
             ],
           ),
 

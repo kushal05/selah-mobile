@@ -45,6 +45,9 @@ import 'tables/note_revisions_table.dart';
 import 'tables/promise_prayer_links_table.dart';
 import 'tables/bible_highlights_table.dart';
 import 'tables/bible_verse_notes_table.dart';
+import 'tables/highlight_palettes_table.dart';
+import 'tables/reading_plans_table.dart';
+import 'tables/verse_lists_table.dart';
 import 'tables/entity_access_table.dart';
 import 'tables/document_operations_table.dart';
 import 'tables/share_codes_table.dart';
@@ -138,6 +141,12 @@ part 'sync_database.g.dart';
     BibleVersionStates,
     // v38 tables — songs in several songbooks
     SyncSongFolders,
+    // v42 tables — highlight colours, verse lists, reading plans
+    HighlightPalettes,
+    VerseLists,
+    VerseListItems,
+    ReadingPlans,
+    ReadingPlanProgress,
   ],
 )
 class SyncDatabase extends _$SyncDatabase {
@@ -154,7 +163,11 @@ class SyncDatabase extends _$SyncDatabase {
   // v39 adds sync_song_tags.weight, for ranked song search.
   // v40 adds bible_verse_notes (the notes written on a verse's sheet).
   // v41 adds songs.catalog_song_id (the catalog song it was copied from).
-  int get schemaVersion => 41;
+  // v42 adds the highlight palette, verse lists and reading plans.
+  int get schemaVersion => currentSchemaVersion;
+
+  /// Sent with each pull, so the server leaves out types this build cannot read.
+  static const currentSchemaVersion = 42;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -848,6 +861,28 @@ class SyncDatabase extends _$SyncDatabase {
             );
           }
 
+          if (from < 42) {
+            // v42: highlight colours, verse lists and reading plans.
+            await m.createTable(highlightPalettes);
+            await m.createTable(verseLists);
+            await m.createTable(verseListItems);
+            await m.createTable(readingPlans);
+            await m.createTable(readingPlanProgress);
+            // Older builds never got these types and their cursor moved past
+            // them, so anything another device already synced is behind this
+            // one. Fetch just these, and keep the cursor: starting over reads a
+            // snapshot, which leaves out deletes this phone has not heard of,
+            // and what they deleted would stay here for good.
+            await _addColumn('sync_state', 'backfill_types',
+                'backfill_types TEXT');
+            await (update(syncState)..where((s) => s.id.equals(1))).write(
+              const SyncStateCompanion(
+                backfillTypes: Value('highlight_palette,verse_list,'
+                    'verse_list_item,reading_plan,reading_plan_progress'),
+              ),
+            );
+          }
+
           // After every step, for the same reason as onCreate: the migration
           // chain only ever created indexes for tables added from v26 on, so
           // the oldest and busiest tables had none on any device. Every
@@ -1452,6 +1487,16 @@ class SyncDatabase extends _$SyncDatabase {
       ON bible_highlights(book_id, chapter)
     ''');
 
+    // Verse lists and reading plans (v42)
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_verse_list_items_list
+      ON verse_list_items(list_id, position) WHERE deleted = 0
+    ''');
+    await customStatement('''
+      CREATE INDEX IF NOT EXISTS idx_reading_plan_progress_plan
+      ON reading_plan_progress(plan_id) WHERE deleted = 0
+    ''');
+
     // Entity access indexes (v21 — ACL)
     await customStatement('''
       CREATE INDEX IF NOT EXISTS idx_entity_access_entity
@@ -1724,6 +1769,30 @@ class SyncDatabase extends _$SyncDatabase {
               e.deleted.equals(1) & e.updatedAt.isSmallerThanValue(cutoff)))
         .go();
 
+    // v42 tables. What belongs to a deleted plan or list goes with it, and so
+    // does what is left of one the server has already forgotten: those rows are
+    // not deleted one by one. Before the first fetch of these types is through,
+    // the parent may just not be here yet.
+    for (final (child, parent, key) in const [
+      ('reading_plan_progress', 'reading_plans', 'plan_id'),
+      ('verse_list_items', 'verse_lists', 'list_id'),
+    ]) {
+      await customStatement(
+        'DELETE FROM $child WHERE $key IN '
+        '(SELECT id FROM $parent WHERE deleted = 1 AND updated_at < ?) '
+        'OR (updated_at < ? AND $key NOT IN (SELECT id FROM $parent) '
+        'AND EXISTS (SELECT 1 FROM sync_state WHERE backfill_types IS NULL '
+        'AND last_pull_timestamp IS NOT NULL))',
+        [cutoff, cutoff],
+      );
+    }
+    for (final table in ['reading_plans', 'verse_list_items', 'verse_lists']) {
+      entitiesPurged += await customUpdate(
+        'DELETE FROM $table WHERE deleted = 1 AND updated_at < ?',
+        variables: [Variable.withInt(cutoff)],
+      );
+    }
+
     // Clean up old document operations (local-only, no soft delete)
     await (delete(documentOperations)
           ..where((d) => d.timestamp.isSmallerThanValue(cutoff)))
@@ -1992,7 +2061,39 @@ class SyncDatabase extends _$SyncDatabase {
     ('sync_promise_tags', 'promise_id'),
   ];
 
-  Future<void> clearAllUserData() async {
+  /// Changes whenever the user's data is wiped. A sync that began under another
+  /// value belongs to an account that signed out, and must not write anything.
+  int userSession = 0;
+
+  /// Whether what is here is all by someone other than [userId]. One row of
+  /// theirs is enough for no: the others' are then shared with them.
+  Future<bool> holdsOnlyOthersData(String userId) async {
+    // Signing out did not always remove these, so [userId] having some does not
+    // mean they were the last one here.
+    final leftovers = <TableInfo>[bibleReferenceHistory, habitLogs];
+    final wiped = <TableInfo>[
+      folders, syncNotes, prayers, promises, people, songs, syncTags,
+      syncPreachers, prayerLogs, bibleHighlights, bibleVerseNotes,
+    ];
+    final row = await customSelect(
+      'SELECT COALESCE(SUM(own AND u = ?1), 0) AS own, '
+      'COALESCE(SUM(u <> ?1), 0) AS others FROM ('
+      '${[
+        for (final t in [...wiped, ...leftovers])
+          'SELECT user_id AS u, ${wiped.contains(t) ? 1 : 0} AS own '
+              'FROM ${t.actualTableName}',
+      ].join(' UNION ALL ')}'
+      ") WHERE u NOT IN ('', 'default-user-id')",
+      variables: [Variable.withString(userId)],
+    ).getSingle();
+    return row.read<int>('others') > 0 && row.read<int>('own') == 0;
+  }
+
+  Future<void> clearAllUserData() => transaction(() async {
+    // In the transaction, so that a sync checking it in a transaction of its
+    // own is either wiped here or sees the change.
+    userSession++;
+
     // Delete all entity data
     await delete(folders).go();
     await delete(syncNotes).go();
@@ -2018,10 +2119,22 @@ class SyncDatabase extends _$SyncDatabase {
     await delete(promisePrayerLinks).go();
     await delete(bibleHighlights).go();
     await delete(bibleVerseNotes).go();
+    await delete(highlightPalettes).go();
+    await delete(verseLists).go();
+    await delete(verseListItems).go();
+    await delete(readingPlans).go();
+    await delete(readingPlanProgress).go();
     // v21 tables
     await delete(entityAccess).go();
     await delete(documentOperations).go();
     await delete(shareCodes).go();
+    await delete(feedbackThreads).go();
+    await delete(feedbackMessages).go();
+    await delete(feedbackAttachments).go();
+    await delete(bibleReferenceHistory).go();
+    // Not habit_logs or bible_bookmarks: every read of them is by user, and
+    // some rows are nowhere else (bookmarks, check-ins from before habits were
+    // synced), so removing them would lose them for good.
 
     // Clear the oplog
     await delete(oplog).go();
@@ -2040,13 +2153,14 @@ class SyncDatabase extends _$SyncDatabase {
         lastPushTimestamp: const Value(null),
         lastPullTimestamp: const Value(null),
         lastRemoteCursor: const Value(null),
+        backfillTypes: const Value(null),
         pendingOpsCount: const Value(0),
         consecutiveFailures: const Value(0),
         lastSyncAttempt: const Value(null),
         lastError: const Value(null),
       ),
     );
-  }
+  });
 
   // Simple UUID generator (consider using uuid package in production)
   String _generateUuid() {

@@ -34,6 +34,10 @@ class SyncState extends Table {
   /// Opaque string - don't parse or modify
   TextColumn get lastRemoteCursor => text().nullable()();
 
+  /// Entity types to fetch once from the start, comma separated: ones an older
+  /// build skipped while its cursor moved past them. Null when there are none.
+  TextColumn get backfillTypes => text().nullable()();
+
   /// Current sync status (idle, pushing, pulling, error, offline)
   TextColumn get syncStatus => text().withDefault(const Constant('idle'))();
 

@@ -450,8 +450,10 @@ class SyncService {
     _realTimeSubscription?.cancel();
     _authSubscription?.cancel();
     _oplogSubscription?.cancel();
-    _apiClient.dispose();
-    _syncEngine.dispose();
+    if (_isInitialized) {
+      _apiClient.dispose();
+      _syncEngine.dispose();
+    }
     _progressController.close();
   }
 }

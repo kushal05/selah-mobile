@@ -12,6 +12,7 @@ import 'package:notify/core/sync/models/tag_model.dart';
 import 'package:notify/core/sync/repositories/promise_repository.dart';
 import 'package:notify/core/sync/providers/sync_providers.dart';
 import 'package:notify/core/theme/app_theme.dart';
+import 'package:notify/features/bible/data/bible_database_service.dart';
 import 'package:notify/features/bible/data/bible_repository.dart';
 import 'package:notify/features/bible/domain/models/bible_book_entity.dart';
 import 'package:notify/features/bible/domain/models/bible_verse_entity.dart';
@@ -20,10 +21,17 @@ import 'package:notify/features/bible/presentation/providers/bible_chapter_provi
 import 'package:notify/features/bible/presentation/providers/bible_providers.dart';
 import 'package:notify/features/bible/presentation/providers/verse_tag_providers.dart';
 import 'package:notify/features/bible/presentation/screens/bible_chapter_screen.dart';
+import 'package:notify/features/bible/presentation/widgets/chapter_verse_list.dart';
 import 'package:notify/l10n/app_localizations.dart';
 import 'package:notify/shared/widgets/selectable_chip.dart';
 
 class _FakeRepo implements BibleRepository {
+  _FakeRepo([this.chapterEnd]);
+  final int? chapterEnd;
+
+  @override
+  int? getChapterEnd({required int bookId, required int chapter}) => chapterEnd;
+
   @override
   BibleBookEntity? getBookById(int bookId) => const BibleBookEntity(
         id: 1,
@@ -59,6 +67,17 @@ class _FakePromises implements PromiseRepository {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _OpenBible extends BibleDatabaseService {
+  @override
+  bool get isOpen => true;
+}
+
+Future<void> _menuCompareSelect(WidgetTester tester) async {
+  await tester.tapAt(
+      tester.getTopLeft(_single('In the beginning (KJV)')) + const Offset(40, 14));
+  await tester.pumpAndSettle();
+}
+
 BibleVerseEntity _v(String version, int n, String text) => BibleVerseEntity(
       id: n,
       translation: version,
@@ -87,6 +106,10 @@ Future<void> _pump(
   List<BibleVerseEntity> Function(String version) versesFor = _versesFor,
   Map<String, VerseKeying> keying = const {},
   PromiseRepository? promises,
+  Set<int> noted = const {},
+  StateProvider<List<String>>? installed,
+  int? chapterEnd,
+  bool bibleOpen = false,
 }) async {
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3.0;
@@ -97,9 +120,15 @@ Future<void> _pump(
   await tester.pumpWidget(ProviderScope(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
-      bibleRepositoryProvider.overrideWithValue(_FakeRepo()),
-      bibleTranslationsProvider.overrideWithValue(translations),
+      bibleRepositoryProvider.overrideWithValue(_FakeRepo(chapterEnd)),
+      installed == null
+          ? bibleTranslationsProvider.overrideWithValue(translations)
+          : bibleTranslationsProvider.overrideWith((ref) => ref.watch(installed)),
+      if (installed != null)
+        defaultBibleVersionProvider.overrideWithValue('NIV'),
       bibleVersesProvider.overrideWith((ref, p) => versesFor(p.translation)),
+      if (bibleOpen)
+        bibleDatabaseServiceProvider.overrideWith((ref) => _OpenBible()),
       if (promises != null)
         promiseRepositoryProvider.overrideWithValue(promises),
       bibleVerseKeyingProvider.overrideWith(
@@ -110,7 +139,7 @@ Future<void> _pump(
       chapterVerseTagsProvider.overrideWith((ref, p) => verseTags),
       tagsStreamProvider.overrideWith((ref) => Stream.value(tags)),
       chapterNotedVersesProvider
-          .overrideWith((ref, p) => Stream.value(<int>{})),
+          .overrideWith((ref, p) => Stream.value(noted)),
     ],
     child: MaterialApp(
       theme: theme ?? AppTheme.light(),
@@ -341,6 +370,114 @@ void main() {
         reason: 'three versions of verse 1, one set of tags');
   });
 
+  group('a version removed while the chapter is open', () {
+    final installed = StateProvider((ref) => ['KJV', 'NIV', 'ESV']);
+    void remove(WidgetTester tester, String code) {
+      final c = ProviderScope.containerOf(
+          tester.element(find.byType(BibleChapterScreen)));
+      c.read(installed.notifier).update((v) => [...v]..remove(code));
+    }
+
+    testWidgets('its verses are not left selected with no text', (tester) async {
+      final promises = _FakePromises();
+      // Only KJV has verse 2.
+      await _pump(tester,
+          installed: installed, promises: promises,
+          versesFor: (v) => v == 'ESV' ? _versesFor('NIV') : _versesFor(v));
+      await _menu(tester, 'Compare versions');
+      await tester.tap(find.text('And the earth (KJV)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:2'), findsOneWidget);
+      remove(tester, 'KJV');
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:2'), findsNothing);
+      expect(find.text('Save as promise'), findsNothing);
+    });
+
+    testWidgets('with none left, nothing stays selected', (tester) async {
+      await _pump(tester, installed: installed, bibleOpen: true);
+      final c = ProviderScope.containerOf(
+          tester.element(find.byType(BibleChapterScreen)));
+      c.read(installed.notifier).state = ['KJV'];
+      await tester.pumpAndSettle();
+      await _menuCompareSelect(tester);
+      expect(find.text('Save as promise'), findsOneWidget);
+      remove(tester, 'KJV');
+      await tester.pumpAndSettle();
+      expect(find.text('Save as promise'), findsNothing);
+    });
+
+    testWidgets('one put back takes the selection with it', (tester) async {
+      await _pump(tester, installed: installed,
+          versesFor: _passageVersesFor,
+          keying: const {'MSG': VerseKeying.last});
+      final c = ProviderScope.containerOf(
+          tester.element(find.byType(BibleChapterScreen)));
+      c.read(installed.notifier).state = ['KJV', 'MSG'];
+      await tester.pumpAndSettle();
+      await _menu(tester, 'Compare versions');
+      // Whatever is chosen always covers whole rows of what is on the page.
+      await tester.tap(find.text('Verse 1 (KJV)').evaluate().isEmpty
+          ? _inPassage('Verse 1 (KJV)').first
+          : find.text('Verse 1 (KJV)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:1–2'), findsOneWidget);
+    });
+
+    testWidgets('the reader moves to one that is installed', (tester) async {
+      await _pump(tester, installed: installed);
+      remove(tester, 'KJV');
+      await tester.pumpAndSettle();
+      expect(_single('In the beginning (NIV)'), findsOneWidget);
+    });
+
+    testWidgets('compare keeps working with the rest', (tester) async {
+      await _pump(tester, installed: installed);
+      await _menu(tester, 'Compare versions');
+      remove(tester, 'NIV');
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV')); // the last one: it stays
+      await tester.pumpAndSettle();
+      expect(_chip('KJV'), findsOneWidget);
+      expect(find.text('In the beginning (KJV)'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a merged last row covers the same verses compared as alone',
+      (tester) async {
+    // Both file the closing verses 2-4 under 2; another version has all four.
+    await _pump(tester,
+        translations: const ['TLB', 'GNT'],
+        chapterEnd: 4,
+        keying: const {'TLB': VerseKeying.first, 'GNT': VerseKeying.first},
+        versesFor: (v) => [_v(v, 1, 'One ($v)'), _v(v, 2, 'The rest ($v)')]);
+    await _menu(tester, 'Compare versions');
+    await tester.tap(find.textContaining('The rest (TLB)', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Genesis 1:2–4'), findsOneWidget);
+  });
+
+  testWidgets('with no verses to compare, the footer still shows',
+      (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: ProviderScope(
+          child: ChapterVerseList(
+              verses: const [],
+              highlights: const [],
+              passages: const [],
+              scrollController: controller,
+              footer: const Text('Mark')),
+        ),
+      ),
+    ));
+    expect(find.text('Mark'), findsOneWidget);
+  });
+
   group('passages', () {
     Future<void> pumpPassages(WidgetTester tester,
             {List<String> translations = const ['KJV', 'NIV']}) =>
@@ -482,8 +619,134 @@ void main() {
       await tester.tap(find.text('Save as promise'));
       await tester.pumpAndSettle();
 
-      // Its row is numbered 4, outside the selection, and must not be lost.
-      expect(promises.saved, [('Genesis 1:3', 'Three and four (MSG)')]);
+      // The reference grows to what the text covers.
+      expect(promises.saved, [('Genesis 1:3–4', 'Three and four (MSG)')]);
+    });
+
+    testWidgets('a promise takes the next version when the first lacks the verse',
+        (tester) async {
+      final promises = _FakePromises();
+      await _pump(tester,
+          translations: const ['KJV', 'NIV'], promises: promises);
+      await _menu(tester, 'Compare versions');
+      // Take KJV out and put it back: NIV, which has no verse 2, now leads.
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('And the earth (KJV)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save as promise'));
+      await tester.pumpAndSettle();
+
+      expect(promises.saved, [('Genesis 1:2', 'And the earth (KJV)')]);
+    });
+
+    testWidgets('a reference names only the verses in the saved text',
+        (tester) async {
+      final promises = _FakePromises();
+      // KJV has 1 and 2, NIV 2 and 3: neither has all three.
+      await _pump(tester,
+          translations: const ['KJV', 'NIV'], promises: promises,
+          versesFor: (v) => [
+                for (final n in v == 'KJV' ? [1, 2] : [2, 3])
+                  _v(v, n, 'Verse $n ($v)'),
+              ]);
+      await _menu(tester, 'Compare versions');
+      for (final verse in ['Verse 1 (KJV)', 'Verse 2 (KJV)', 'Verse 3 (NIV)']) {
+        await tester.tap(_inPassage(verse).first);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Genesis 1:1–3'), findsOneWidget);
+      await tester.tap(find.text('Save as promise'));
+      await tester.pumpAndSettle();
+      expect(promises.saved,
+          [('Genesis 1:1–2', 'Verse 1 (KJV) Verse 2 (KJV)')]);
+    });
+
+    testWidgets('taking a version out drops a verse only it has',
+        (tester) async {
+      await _pump(tester, translations: const ['NIV', 'KJV']);
+      await _menu(tester, 'Compare versions');
+      await tester.tap(find.text('And the earth (KJV)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Save as promise'), findsOneWidget);
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      expect(find.text('Save as promise'), findsNothing);
+    });
+
+    testWidgets('note markers show when the first version lacks the chapter',
+        (tester) async {
+      await _pump(tester,
+          translations: const ['NONE', 'KJV'], noted: const {2});
+      await _menu(tester, 'Compare versions');
+      await tester.tap(_chip('NONE'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('NONE'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+      await tester.tap(_chip('KJV'));
+      await tester.pumpAndSettle();
+
+      expect(
+          tester
+              .widgetList<SelectableChip>(find.byType(SelectableChip))
+              .every((c) => c.isSelected),
+          isTrue);
+      expect(find.byIcon(Icons.sticky_note_2_outlined), findsOneWidget);
+    });
+
+    testWidgets('leaving compare drops verses the version being read lacks',
+        (tester) async {
+      await _pump(tester, translations: const ['KJV', 'NIV'],
+          versesFor: (v) => v == 'KJV' ? _versesFor('NIV') : _versesFor('KJV'));
+      await _menu(tester, 'Compare versions');
+      await tester.tap(find.text('And the earth (KJV)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:2'), findsOneWidget);
+      await _menu(tester, 'Single version');
+
+      expect(find.text('Genesis 1:2'), findsNothing);
+    });
+  });
+
+  group('one version that runs verses together', () {
+    Future<void> pumpMsg(WidgetTester tester,
+            {PromiseRepository? promises, Set<int> noted = const {}}) =>
+        _pump(tester,
+            translations: const ['KJV'],
+            versesFor: (_) => _passageVersesFor('MSG'),
+            keying: const {'KJV': VerseKeying.last},
+            promises: promises,
+            noted: noted);
+
+    testWidgets('numbers each row with the verses it covers', (tester) async {
+      await pumpMsg(tester);
+      expect(find.text('1–2'), findsOneWidget);
+      expect(find.text('3–4'), findsOneWidget);
+      expect(find.text('2'), findsNothing);
+      expect(find.bySemanticsLabel('Verses 1–2'), findsOneWidget);
+    });
+
+    testWidgets('selects, saves and clears the row as a whole', (tester) async {
+      final promises = _FakePromises();
+      await pumpMsg(tester, promises: promises);
+      await tester.tap(find.text('1–2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:1–2'), findsOneWidget);
+      await tester.tap(find.text('Save as promise'));
+      await tester.pumpAndSettle();
+      expect(promises.saved, [('Genesis 1:1–2', 'One and two (MSG)')]);
+      await tester.tap(find.text('1–2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Genesis 1:1–2'), findsNothing);
+    });
+
+    testWidgets('marks a note written on its unnumbered verse', (tester) async {
+      await pumpMsg(tester, noted: const {1});
+      expect(find.byIcon(Icons.sticky_note_2_outlined), findsOneWidget);
     });
   });
 }

@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../../core/navigation/routes.dart';
 import '../../../../core/services/fcm_service.dart';
 import '../../../../core/sync/providers/sync_providers.dart';
 import '../../../../core/tutorial/tutorial_providers.dart';
@@ -147,17 +145,14 @@ class _CompleteProfileScreenState
         displayName: _displayNameController.text.trim(),
       );
 
-      ref.read(profileCompleteProvider.notifier).state = true;
-
       ref.read(tutorialServiceProvider).setPending();
+
+      // This makes the router move on, to the link that was waiting or home.
+      ref.read(profileCompleteProvider.notifier).state = true;
 
       // Request notification permission now that the user has context.
       // Best-effort: never block navigation on permission outcome.
       await FcmService.instance.requestPermission().catchError((_) => false);
-
-      if (mounted) {
-        context.go(Routes.home);
-      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -963,6 +963,7 @@ final profileCompleteProvider = StateProvider<bool?>((ref) => null);
 /// Auto-updates profileCompleteProvider when the profile stream emits.
 final profileCompletenessWatcherProvider = Provider<void>((ref) {
   final profileAsync = ref.watch(currentUserProfileProvider);
+  if (ref.watch(accountProvider) == null) return;
   profileAsync.whenData((profile) {
     final isComplete = profile != null &&
         profile.username.trim().isNotEmpty &&
@@ -980,12 +981,40 @@ final profileCompletenessWatcherProvider = Provider<void>((ref) {
 
 /// Stores the intended deep link destination when the user is not authenticated.
 /// After login + profile completion, the router reads this and navigates there.
-final pendingDeepLinkProvider = StateProvider<String?>((ref) => null);
+///
+/// A plain holder, not provider state: the router also asks where to go while
+/// widgets are being built, when provider state must not change.
+final pendingDeepLinkProvider = Provider((ref) => PendingDeepLink());
+
+class PendingDeepLink {
+  String? _path;
+  String? _leftBy;
+
+  /// [leftBy] is the user who had [path] open when their session ended: it is
+  /// theirs, and nobody else is taken there. A link is for whoever signs in.
+  void save(String path, {String? leftBy}) {
+    _path = path;
+    _leftBy = leftBy;
+  }
+
+  bool isFor(String? userId) =>
+      _path != null && (_leftBy == null || _leftBy == userId);
+
+  /// Where to take [userId], if anywhere. Nothing waits after this.
+  String? take(String? userId) {
+    final path = isFor(userId) ? _path : null;
+    clear();
+    return path;
+  }
+
+  void clear() => _path = _leftBy = null;
+}
 
 // ==================== SOCIAL API SERVICE PROVIDERS ====================
 
 /// Provider for friends API service (profiles, friendships, friend requests, blocked users)
 final friendsApiServiceProvider = Provider<FriendsApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -994,6 +1023,7 @@ final friendsApiServiceProvider = Provider<FriendsApiService>((ref) {
 
 /// Provider for groups API service (groups, members, pending members)
 final groupsApiServiceProvider = Provider<GroupsApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -1002,6 +1032,7 @@ final groupsApiServiceProvider = Provider<GroupsApiService>((ref) {
 
 /// Provider for group content API service (prayers, announcements)
 final groupContentApiServiceProvider = Provider<GroupContentApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -1010,6 +1041,7 @@ final groupContentApiServiceProvider = Provider<GroupContentApiService>((ref) {
 
 /// Provider for shared prayer API service (sharing, collaborators)
 final sharedPrayerApiServiceProvider = Provider<SharedPrayerApiService>((ref) {
+  ref.watch(accountProvider);
   final config = ref.watch(syncConfigProvider);
   final authService = ref.watch(authServiceProvider);
   final interceptor = ref.watch(apiInterceptorProvider);
@@ -1052,6 +1084,7 @@ final publicShareApiServiceProvider = Provider<PublicShareApiService>((ref) {
 /// Future provider for current user's profile (fetched from server)
 final currentUserProfileProvider = FutureProvider<UserProfileModel?>((ref) async {
   final api = ref.watch(friendsApiServiceProvider);
+  if (ref.watch(accountProvider) == null) return null;
   return api.getCurrentProfile();
 });
 
@@ -1460,6 +1493,52 @@ final prayerReminderServiceProvider = Provider<PrayerReminderService>((ref) {
     prayerRepo: ref.watch(prayerRepositoryProvider),
     userId: ref.watch(currentUserIdProvider),
   );
+});
+
+/// True from launch until the signed-in user's id is known. Until then
+/// [currentUserIdProvider] looks exactly like signed out, and what is on the
+/// lock screen must not be cleared for that.
+final userIdPendingProvider = Provider<bool>((ref) =>
+    ref.watch(hasSessionProvider) &&
+    ref.watch(currentUserIdProvider) == 'default-user-id');
+
+/// The user signed in, or null. What the server is asked for on their behalf
+/// depends on this, so that the next user does not see the last one's.
+final accountProvider = Provider<String?>((ref) {
+  final auth = ref.watch(authServiceProvider);
+  final sub = auth.authStateChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return auth.currentUserId;
+});
+
+/// Whether there is a session. False once the server has ended it, which leaves
+/// [currentUserIdProvider] as it was.
+final hasSessionProvider = Provider<bool>((ref) {
+  final auth = ref.watch(authServiceProvider);
+  final sub = auth.authStateChanges.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return auth.currentToken != null;
+});
+
+/// The zone reminders are scheduled in. Refreshed when the app comes back, as
+/// the phone may have travelled.
+final reminderTimeZoneProvider =
+    Provider<String?>((ref) => NotificationService.timeZone);
+
+/// Moves reminders set before the app knew the phone's time zone to the right
+/// hour, once per install.
+final reminderTimeZoneFixProvider = FutureProvider<void>((ref) async {
+  const done = 'prayer_reminders_local_time';
+  if (ref.watch(currentUserIdProvider) == 'default-user-id') return;
+  final prefs = ref.watch(sharedPreferencesProvider);
+  if (prefs.getBool(done) ?? false) return;
+  // Without the phone's zone they would only be set as UTC again.
+  if (NotificationService.timeZone == null) return;
+  await ref.watch(prayerReminderServiceProvider).rescheduleExisting();
+  // Signed in but not synced yet: the prayers these reminders belong to may
+  // still be on their way, so go through them again next launch.
+  final synced = await ref.watch(syncDatabaseProvider).getSyncState();
+  if (synced.lastPullTimestamp != null) await prefs.setBool(done, true);
 });
 
 // ==================== PRAYER ANALYTICS PROVIDERS ====================

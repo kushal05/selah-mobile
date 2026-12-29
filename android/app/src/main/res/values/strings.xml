@@ -42,6 +42,15 @@
     <string name="widget_pray_today_more">+%1$d more</string>
     <string name="widget_log_prayer">Log prayer</string>
 
+    <!-- Verse list (rotating) -->
+    <string name="widget_verse_list_label">Verses</string>
+    <string name="widget_verse_list_desc">Verses from one of your lists</string>
+    <string name="widget_verse_list_empty">Open Selah to choose a verse list</string>
+    <string name="widget_verse_previous">Previous verse</string>
+    <string name="widget_verse_next">Next verse</string>
+    <string name="lock_verses_channel">Lock screen verses</string>
+    <string name="lock_verses_channel_desc">A silent notification showing a verse from your list</string>
+
     <!-- Shared -->
     <string name="widget_pin_unconfigured">Tap to set up</string>
     <string name="widget_untitled">Untitled</string>

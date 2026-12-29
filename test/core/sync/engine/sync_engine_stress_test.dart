@@ -253,7 +253,8 @@ class _InMemorySyncApiClient implements SyncApiClient {
   final Map<String, String> rejectOpIds = {};
 
   @override
-  Future<PullResponse> pullOperations({String? cursor}) async {
+  Future<PullResponse> pullOperations(
+      {String? cursor, String? types}) async {
     final lastTs = int.tryParse(cursor ?? '0') ?? 0;
     final sorted = _ops
         .where((o) => o.serverTimestamp > lastTs)
