@@ -57,7 +57,7 @@ class _PlanReadingFooterState extends ConsumerState<PlanReadingFooter> {
         key.day > state.schedule.length ||
         key.index < 0 ||
         key.index >= state.schedule.days[key.day - 1].length ||
-        state.reading(key) != (bookId: widget.bookId, chapter: widget.chapter)) {
+        !state.reading(key).isIn(widget.bookId, widget.chapter)) {
       return const SizedBox.shrink();
     }
     final t = l10n(context);

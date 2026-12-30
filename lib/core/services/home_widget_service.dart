@@ -81,6 +81,7 @@ class HomeWidgetService {
   ///   `selah://widget/songs`          → `/songs`
   ///   `selah://widget/verse?book=&chapter=&verse=&version=` → that chapter
   ///   `selah://widget/verse-lists`    → `/bible/lists`
+  ///   `selah://widget/verse-appearance` → how the verse widget looks
   ///
   /// Also used by the GoRouter redirect, since Flutter's platform deep-link
   /// handling can forward the raw widget URI to the router directly.
@@ -136,6 +137,8 @@ class HomeWidgetService {
         }).toString();
       case 'verse-lists':
         return Routes.verseLists;
+      case 'verse-appearance':
+        return Routes.verseWidgetAppearance;
       default:
         return null;
     }

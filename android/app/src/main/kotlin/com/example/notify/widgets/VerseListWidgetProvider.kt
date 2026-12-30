@@ -17,7 +17,9 @@ class VerseListWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE ||
-            intent.action == AppWidgetManager.ACTION_APPWIDGET_DISABLED
+            intent.action == AppWidgetManager.ACTION_APPWIDGET_DISABLED ||
+            // Resized: how many lines fit has changed.
+            intent.action == AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED
         ) {
             LockVerses.refresh(context)
         }

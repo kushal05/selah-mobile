@@ -181,7 +181,7 @@ void main() {
         container.read(readingPlanRepositoryProvider).start(
               title: 'Genesis',
               schedule: const PlanSchedule([
-                [(bookId: 1, chapter: 1), (bookId: 1, chapter: 2)],
+                [PlanReading(1, 1), PlanReading(1, 2)],
               ]),
               startDay: 20270301,
             )))!;
@@ -237,7 +237,7 @@ void main() {
         container.read(readingPlanRepositoryProvider).start(
               title: 'Genesis',
               schedule: const PlanSchedule([
-                [(bookId: 1, chapter: 1), (bookId: 1, chapter: 2)],
+                [PlanReading(1, 1), PlanReading(1, 2)],
               ]),
               startDay: 20270301,
             )))!;

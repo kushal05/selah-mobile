@@ -65,6 +65,7 @@ import '../../features/reading_plans/presentation/screens/reading_plan_screen.da
 import '../../features/reading_plans/presentation/screens/reading_plans_screen.dart';
 import '../../features/reading_plans/presentation/screens/start_plan_screen.dart';
 import '../../features/verse_lists/presentation/screens/lock_screen_verses_screen.dart';
+import '../../features/verse_lists/presentation/screens/verse_widget_appearance_screen.dart';
 import '../../features/verse_lists/presentation/screens/verse_list_screen.dart';
 import '../../features/verse_lists/presentation/screens/verse_lists_screen.dart';
 import '../../features/feedback/presentation/providers/feedback_notification_provider.dart';
@@ -471,6 +472,12 @@ StatefulShellBranch _homeBranch() {
               GoRoute(
                 path: 'lock-screen-verses',
                 builder: (_, _) => const LockScreenVersesScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'appearance',
+                    builder: (_, _) => const VerseWidgetAppearanceScreen(),
+                  ),
+                ],
               ),
               // Feedback (v22)
               GoRoute(

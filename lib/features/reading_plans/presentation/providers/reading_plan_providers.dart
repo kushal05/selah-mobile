@@ -140,6 +140,15 @@ class PlanRemindersNotifier extends Notifier<Map<String, TimeOfDay>> {
       planId: ?time,
     };
   }
+
+  /// Hands the time of [from], a plan that is over or gone, to [to], unless that
+  /// has its own.
+  Future<void> move(String from, String to) async {
+    final time = state[from];
+    if (time == null) return;
+    if (!state.containsKey(to)) await set(to, time);
+    await set(from, null);
+  }
 }
 
 @visibleForTesting
@@ -184,6 +193,8 @@ final planReminderSyncProvider = Provider<void>((ref) {
   final notifications = ref.watch(notificationServiceProvider);
   final queue = ref.watch(_reminderQueueProvider);
   final prefs = ref.watch(sharedPreferencesProvider);
+  final repo = ref.watch(readingPlanRepositoryProvider);
+  final reminders = ref.read(planRemindersProvider.notifier);
 
   Future<void> apply(String id) async {
     final time = times[id];
@@ -210,6 +221,16 @@ final planReminderSyncProvider = Provider<void>((ref) {
   }
 
   queue.last = queue.last.then((_) async {
+    // Another phone removed this one's copy of a plan. Moving the time runs all
+    // of this again, for the plan that was kept.
+    try {
+      final gone = times.keys.where((id) => !plans.containsKey(id));
+      for (final e in (await repo.keptInsteadOf(gone)).entries) {
+        await reminders.move(e.key, e.value);
+      }
+    } catch (e) {
+      debugPrint('Reminders of removed copies not moved: $e');
+    }
     // Written down before anything is scheduled, and crossed off only once it
     // is cancelled: a reminder that nobody remembers rings for ever.
     final maybeSet = {...?prefs.getStringList(_maybeSetKey), ...times.keys};

@@ -15,11 +15,15 @@ class SheetListItem<T extends Object> {
   final String? subtitle;
   final IconData? icon;
 
+  /// Shows [label] in this font, when the choice is one of fonts.
+  final String? fontFamily;
+
   const SheetListItem({
     required this.value,
     required this.label,
     this.subtitle,
     this.icon,
+    this.fontFamily,
   });
 }
 
@@ -105,6 +109,7 @@ class _Row<T extends Object> extends StatelessWidget {
                       Text(
                         item.label,
                         style: TextStyle(
+                          fontFamily: item.fontFamily,
                           fontSize: 16,
                           fontWeight:
                               selected ? FontWeight.w600 : FontWeight.w400,

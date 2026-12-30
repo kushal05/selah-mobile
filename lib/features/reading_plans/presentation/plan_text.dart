@@ -13,10 +13,20 @@ String planTemplateTitle(AppLocalizations t, PlanTemplate template) =>
     switch (template) {
       PlanTemplate.bibleYear => t.planBibleYear,
       PlanTemplate.oldNewYear => t.planOldNewYear,
+      PlanTemplate.mcheyne => t.planMcheyne,
+      PlanTemplate.horner => t.planHorner,
       PlanTemplate.newTestament90 => t.planNewTestament90,
       PlanTemplate.gospels30 => t.planGospels30,
       PlanTemplate.psalms60 => t.planPsalms60,
       PlanTemplate.proverbs31 => t.planProverbs31,
+    };
+
+/// What a ready-made plan is like, where its name does not say.
+String? planTemplateHint(AppLocalizations t, PlanTemplate template) =>
+    switch (template) {
+      PlanTemplate.mcheyne => t.planMcheyneHint,
+      PlanTemplate.horner => t.planHornerHint,
+      _ => null,
     };
 
 /// "Day 12 of 365", or what stands in for it.
@@ -45,6 +55,7 @@ Future<void> openPlanReading(BuildContext context, WidgetRef ref,
       'bookId': '${at.bookId}',
       'chapter': '${at.chapter}',
       'translation': version,
+      if (at.from != null) 'verse': '${at.from}',
       'plan': state.plan.id,
       'planDay': '${key.day}',
       'planReading': '${key.index}',

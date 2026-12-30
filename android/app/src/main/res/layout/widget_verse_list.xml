@@ -1,63 +1,129 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@android:id/background"
+<!-- Drawn by LockVerses.kt. Everything it sets here it must set every time, as
+     the home screen reuses the views; see widget_verse_list_colored. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/verse_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@drawable/widget_background"
-    android:paddingStart="16dp"
-    android:paddingEnd="8dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="4dp">
+    android:layout_height="match_parent">
 
-    <!-- Shrinks to fit a long passage before it is cut short -->
-    <TextView
-        android:id="@+id/verse_text"
+    <!-- A view of its own, so that it can fade without the text -->
+    <ImageView
+        android:id="@android:id/background"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:paddingEnd="8dp"
-        android:gravity="center_vertical"
-        android:text="@string/widget_verse_list_empty"
-        android:textColor="@color/widget_text_primary"
-        android:textSize="16sp"
-        android:autoSizeTextType="uniform"
-        android:autoSizeMinTextSize="12sp"
-        android:autoSizeMaxTextSize="20sp"
-        android:ellipsize="end" />
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:importantForAccessibility="no"
+        android:src="@drawable/widget_background" />
 
     <LinearLayout
-        android:id="@+id/verse_bar"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="4dp">
 
+        <!-- Shrinks to fit a long passage before it is cut short -->
         <TextView
-            android:id="@+id/verse_reference"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:id="@+id/verse_text"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:textColor="@color/widget_accent_blue"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:gravity="center_vertical"
+            android:text="@string/widget_verse_list_empty"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="16sp"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="12sp"
+            android:autoSizeMaxTextSize="20sp"
             android:ellipsize="end" />
 
-        <ImageButton
-            android:id="@+id/verse_previous"
-            android:layout_width="44dp"
-            android:layout_height="40dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_widget_previous"
-            android:contentDescription="@string/widget_verse_previous" />
+        <!-- In its place at a set size, which the one above would ignore -->
+        <TextView
+            android:id="@+id/verse_text_sized"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:gravity="center_vertical"
+            android:textColor="@color/widget_text_primary"
+            android:ellipsize="end"
+            android:visibility="gone" />
 
-        <ImageButton
-            android:id="@+id/verse_next"
-            android:layout_width="44dp"
-            android:layout_height="40dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:src="@drawable/ic_widget_chevron"
-            android:contentDescription="@string/widget_verse_next" />
+        <!-- And in place of either for a font of the app's own, as a picture -->
+        <ImageView
+            android:id="@+id/verse_image"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:scaleType="fitCenter"
+            android:tint="@color/widget_text_primary"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/verse_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Previous, when the text is centered: one button each side -->
+            <ImageButton
+                android:id="@+id/verse_previous_start"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_widget_previous"
+                android:contentDescription="@string/widget_verse_previous"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/verse_reference"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:textColor="@color/widget_accent_blue"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <ImageView
+                android:id="@+id/verse_reference_image"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:adjustViewBounds="true"
+                android:scaleType="fitCenter"
+                android:tint="@color/widget_accent_blue"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/verse_previous"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_widget_previous"
+                android:contentDescription="@string/widget_verse_previous" />
+
+            <ImageButton
+                android:id="@+id/verse_next"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_widget_chevron"
+                android:contentDescription="@string/widget_verse_next" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

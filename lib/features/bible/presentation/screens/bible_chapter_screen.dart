@@ -29,6 +29,7 @@ import '../../../notes/domain/models/note.dart';
 import '../../../notes/domain/services/bible_verse_block.dart';
 import '../../../notes/presentation/providers/database_provider.dart';
 import '../../../../l10n/l10n.dart';
+import '../../../reading_plans/domain/plan_schedule.dart';
 import '../../../reading_plans/domain/plan_state.dart';
 import '../../../reading_plans/presentation/providers/reading_plan_providers.dart';
 import '../../../reading_plans/presentation/widgets/plan_reading_footer.dart';
@@ -149,12 +150,12 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
 
   // ── Chapter navigation ───────────────────────────────────────────────
 
-  void _navigateToChapter(int bookId, int chapter) {
+  void _navigateToChapter(int bookId, int chapter, {int? verse}) {
     setState(() {
       _bookId = bookId;
       _chapter = chapter;
       _selected.clear();
-      _scrollToVerse = null;
+      _scrollToVerse = verse;
       _followPlan();
     });
     // Reset scroll positions
@@ -173,12 +174,13 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
     final state = ref.read(planStateProvider(reading.planId));
     final day = reading.key.day;
     if (state == null || day < 1 || day > state.schedule.length) return;
-    final at = (bookId: _bookId, chapter: _chapter);
-    if (state.schedule.days[day - 1].elementAtOrNull(reading.key.index) == at) {
+    bool isHere(PlanReading? r) => r?.isIn(_bookId, _chapter) ?? false;
+    if (isHere(
+        state.schedule.days[day - 1].elementAtOrNull(reading.key.index))) {
       return;
     }
     for (final key in state.readingsOf(day)) {
-      if (state.reading(key) == at) {
+      if (isHere(state.reading(key))) {
         _planReading = (planId: reading.planId, key: key);
         return;
       }
@@ -590,7 +592,7 @@ class _BibleChapterScreenState extends ConsumerState<BibleChapterScreen> {
       chapter: _chapter,
       onNext: (next, at) {
         _planReading = next;
-        _navigateToChapter(at.bookId, at.chapter);
+        _navigateToChapter(at.bookId, at.chapter, verse: at.from);
       },
     );
   }
