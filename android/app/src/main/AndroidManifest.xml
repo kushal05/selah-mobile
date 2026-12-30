@@ -175,6 +175,13 @@
             </intent-filter>
         </receiver>
 
+        <!-- The edit button of the verse widget: opens its screen in the app -->
+        <activity
+            android:name=".widgets.VerseWidgetEditActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Native config screens for the pin widgets -->
         <activity
             android:name=".widgets.NotePinConfigActivity"

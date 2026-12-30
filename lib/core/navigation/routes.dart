@@ -27,6 +27,8 @@ abstract class Routes {
   static const bibleVersions = '/home/settings/bible-versions';
   static const highlightColors = '/home/settings/highlight-colors';
   static const lockScreenVerses = '/home/settings/lock-screen-verses';
+  static const verseWidgetAppearance =
+      '/home/settings/lock-screen-verses/appearance';
 
   /* ───────────── Search ───────────── */
   static const search = '/search';

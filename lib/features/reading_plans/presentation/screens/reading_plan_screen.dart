@@ -239,7 +239,7 @@ class ReadingPlanScreen extends ConsumerWidget {
 var _restarting = false;
 
 /// Starts the same plan again from today, with the reminder it had; the
-/// finished one is kept.
+/// finished one is kept. If it was already started again, opens that.
 Future<void> restartPlan(
     BuildContext context, WidgetRef ref, PlanState state) async {
   if (_restarting) return;
@@ -249,17 +249,13 @@ Future<void> restartPlan(
       final router = GoRouter.of(context);
       final stillHere = whileHere(context);
       final reminders = ref.read(planRemindersProvider.notifier);
-      final time = ref.read(planRemindersProvider)[state.plan.id];
       final id = await ref.read(readingPlanRepositoryProvider).start(
             title: state.plan.title,
             schedule: state.schedule,
             startDay: ref.read(todayProvider),
             templateKey: state.plan.templateKey,
           );
-      if (time != null) {
-        await reminders.set(id, time);
-        await reminders.set(state.plan.id, null);
-      }
+      await reminders.move(state.plan.id, id);
       // go: back from the new one leads to the plans, not the finished one.
       // Not if they went elsewhere meanwhile.
       if (stillHere()) router.go(Routes.readingPlanFor(id));

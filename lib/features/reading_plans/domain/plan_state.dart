@@ -29,6 +29,34 @@ PlanReadingRef? planReadingFromQuery(Map<String, String> query) {
       : (planId: id, key: (day: day, index: index));
 }
 
+/// What makes two plans the same one: the ready-made plan, or for one of your
+/// own its name and readings.
+String planIdentity(String? templateKey, String title, String schedule) =>
+    templateKey ?? '$title\n$schedule';
+
+/// Unfinished plans that are the same as another, each with the one being
+/// followed: that with the most read, else one not paused, else the oldest.
+/// [plans] are newest first. For what to show and open; which copy survives
+/// [ReadingPlanRepository.removeDuplicates] must not depend on progress.
+Map<PlanState, PlanState> duplicatePlans(Iterable<PlanState> plans) {
+  final best = <String, PlanState>{};
+  final open = [for (final s in plans) if (s.status != PlanStatus.completed) s];
+  for (final s in open) {
+    final kept = best[s.identity];
+    if (kept == null ||
+        s.readCount > kept.readCount ||
+        (s.readCount == kept.readCount &&
+            (s.status == PlanStatus.active ||
+                kept.status == PlanStatus.paused))) {
+      best[s.identity] = s;
+    }
+  }
+  return {
+    for (final s in open)
+      if (best[s.identity] case final kept? when kept != s) s: kept,
+  };
+}
+
 /// A plan, what has been read, and what that means today.
 class PlanState {
   final ReadingPlan plan;
@@ -44,6 +72,9 @@ class PlanState {
     required this.read,
     required this.today,
   });
+
+  late final identity =
+      planIdentity(plan.templateKey, plan.title, plan.schedule);
 
   bool isRead(int day, int index) => read.contains((day: day, index: index));
 
@@ -76,7 +107,7 @@ class PlanState {
     return plan.status == 'paused' ? PlanStatus.paused : PlanStatus.active;
   }
 
-  int get readCount {
+  late final int readCount = () {
     var n = 0;
     for (var d = 1; d <= schedule.length; d++) {
       for (var i = 0; i < schedule.days[d - 1].length; i++) {
@@ -84,7 +115,7 @@ class PlanState {
       }
     }
     return n;
-  }
+  }();
 
   double get progress =>
       schedule.readingCount == 0 ? 0 : readCount / schedule.readingCount;

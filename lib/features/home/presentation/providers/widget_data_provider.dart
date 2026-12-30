@@ -12,11 +12,19 @@ Future<LockVerses> _lockVerses(Ref ref) async {
   final repo = ref.read(verseListRepositoryProvider);
   final settings = ref.read(lockScreenVersesProvider);
   final list = lockScreenList(await repo.watchLists().first, settings);
-  if (list == null) return LockVerses.none;
+  if (list == null) {
+    return LockVerses(
+        listName: '',
+        intervalHours: settings.intervalHours,
+        notification: false,
+        verses: const [],
+        style: settings.style);
+  }
   return LockVerses(
     listName: list.name,
     intervalHours: settings.intervalHours,
     notification: settings.notification,
+    style: settings.style,
     verses: await repo.getItems(list.id),
     version: await loadDefaultBibleVersion(ref.read),
   );

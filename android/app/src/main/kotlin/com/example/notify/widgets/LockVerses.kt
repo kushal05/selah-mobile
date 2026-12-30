@@ -9,8 +9,22 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.text.Layout
+import android.text.SpannableString
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.AlignmentSpan
+import android.text.style.TypefaceSpan
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -49,9 +63,34 @@ object LockVerses {
         val intervalMs: Long,
         val notification: Boolean,
         val verses: List<LockVerse>,
+        val style: Style,
     ) {
-        /** Changes when the verses, their order or the interval do. */
+        /** Changes when the verses, their order or the interval do, not the look. */
         val order = "$intervalMs|" + verses.joinToString("|") { it.key }.hashCode()
+    }
+
+    private class Colors(val surface: Int, val text: Int, val reference: Int)
+
+    /**
+     * How the widget looks: VerseWidgetStyle in verse_widget_style.dart, whose
+     * preview has the same colours.
+     */
+    private class Style(json: JSONObject) {
+        /** 0 is solid, 100 leaves only the text. */
+        val transparency = json.optInt("transparency").coerceIn(0, 100)
+        /** Null follows the phone's light or dark theme. */
+        val colors = when (json.optString("colors")) {
+            "light" -> Colors(0xFFFFFFFF.toInt(), 0xFF14121F.toInt(), 0xFF2D6CDF.toInt())
+            "dark" -> Colors(0xFF1B1A24.toInt(), 0xFFFFFFFF.toInt(), 0xFF9DBDFF.toInt())
+            else -> null
+        }
+        /** In sp; 0 fits the verse to the widget. */
+        val verseSize = json.optInt("verseSize").toFloat()
+        val verseFont: String = json.optString("verseFont")
+        val referenceSize = json.optInt("referenceSize", 13).toFloat()
+        val referenceFont: String = json.optString("referenceFont")
+        val centered = json.optBoolean("centered")
+        val buttons = json.optBoolean("buttons", true)
     }
 
     /** Redraws the widgets and notification, and sets the next change. */
@@ -59,7 +98,7 @@ object LockVerses {
         val config = read(context)
         keepShownVerse(context, config)
         val verse = config.verses.getOrNull(currentIndex(context, config))
-        drawWidgets(context, verse, config.verses.size > 1)
+        drawWidgets(context, config, verse)
         drawNotification(context, config, verse)
         scheduleNext(context, config)
         prefs(context).edit()
@@ -121,9 +160,10 @@ object LockVerses {
                 val o = list!!.optJSONObject(i) ?: return@mapNotNull null
                 LockVerse(o.optString("id"), o.optString("text"), o.optString("reference"), openUri(o, version))
             },
+            style = Style(json.optJSONObject("style") ?: JSONObject()),
         )
     } catch (_: Exception) {
-        Config("", 86_400_000L, false, emptyList())
+        Config("", 86_400_000L, false, emptyList(), Style(JSONObject()))
     }
 
     private fun openUri(o: JSONObject, version: String): Uri {
@@ -150,27 +190,187 @@ object LockVerses {
         ).toInt()
     }
 
-    private fun drawWidgets(context: Context, verse: LockVerse?, canStep: Boolean) {
+    private fun drawWidgets(context: Context, config: Config, verse: LockVerse?) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val ids = manager.getAppWidgetIds(ComponentName(context, VerseListWidgetProvider::class.java))
         if (ids.isEmpty()) return
-        val views = RemoteViews(context.packageName, R.layout.widget_verse_list)
-        views.setTextViewText(
-            R.id.verse_text,
-            verse?.text ?: context.getString(R.string.widget_verse_list_empty),
+        for (id in ids) {
+            manager.updateAppWidget(id, widget(context, config, verse, manager.getAppWidgetOptions(id)))
+        }
+    }
+
+    private fun widget(context: Context, config: Config, verse: LockVerse?, options: Bundle): RemoteViews {
+        val style = config.style
+        val colors = style.colors
+        val views = RemoteViews(
+            context.packageName,
+            if (colors == null) R.layout.widget_verse_list else R.layout.widget_verse_list_colored,
         )
-        views.setTextViewText(R.id.verse_reference, verse?.reference ?: "")
-        views.setViewVisibility(R.id.verse_bar, if (verse == null) View.GONE else View.VISIBLE)
-        val steppers = if (canStep) View.VISIBLE else View.GONE
-        views.setViewVisibility(R.id.verse_previous, steppers)
-        views.setViewVisibility(R.id.verse_next, steppers)
-        views.setOnClickPendingIntent(R.id.verse_previous, broadcast(context, ACTION_PREVIOUS))
+        fun show(id: Int, visible: Boolean) =
+            views.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
+
+        views.setInt(android.R.id.background, "setImageAlpha", 255 * (100 - style.transparency) / 100)
+        if (colors != null) {
+            views.setInt(android.R.id.background, "setColorFilter", colors.surface)
+            views.setTextColor(R.id.verse_text, colors.text)
+            views.setTextColor(R.id.verse_text_sized, colors.text)
+            views.setInt(R.id.verse_image, "setColorFilter", colors.text)
+            views.setTextColor(R.id.verse_reference, colors.reference)
+            views.setInt(R.id.verse_reference_image, "setColorFilter", colors.reference)
+            for (button in listOf(R.id.verse_previous_start, R.id.verse_previous, R.id.verse_next)) {
+                views.setInt(button, "setColorFilter", colors.text)
+            }
+        }
+
+        val steppers = style.buttons && config.verses.size > 1
+        val metrics = context.resources.displayMetrics
+        val text = verse?.text ?: context.getString(R.string.widget_verse_list_empty)
+        val reference = verse?.reference ?: ""
+        // Upright, a widget is as wide as its least and as tall as its most.
+        val width = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 250) - 32
+        val room = verseRoom(context, options, style, verse != null)
+
+        val verseFont = bundledFont(context, style.verseFont)
+        val sized = style.verseSize > 0
+        show(R.id.verse_image, verseFont != null)
+        show(R.id.verse_text, verseFont == null && !sized)
+        show(R.id.verse_text_sized, verseFont == null && sized)
+        if (verseFont != null) {
+            views.setImageViewBitmap(
+                R.id.verse_image,
+                picture(context, text, verseFont, style, style.verseSize, width, room ?: (100 * metrics.density)),
+            )
+            views.setContentDescription(R.id.verse_image, text)
+        } else {
+            val view = if (sized) R.id.verse_text_sized else R.id.verse_text
+            if (sized) {
+                views.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_SP, style.verseSize)
+                views.setInt(
+                    view,
+                    "setMaxLines",
+                    room?.let { (it / lineHeight(context, style.verseFont, style.verseSize)).toInt().coerceAtLeast(1) }
+                        ?: Int.MAX_VALUE,
+                )
+            }
+            views.setTextViewText(view, styled(text, style.verseFont, style))
+        }
+
+        val referenceFont = if (verse == null) null else bundledFont(context, style.referenceFont)
+        show(R.id.verse_reference_image, referenceFont != null)
+        show(R.id.verse_reference, referenceFont == null)
+        if (referenceFont != null) {
+            views.setImageViewBitmap(
+                R.id.verse_reference_image,
+                picture(
+                    context, reference, referenceFont, style, style.referenceSize,
+                    if (steppers) width - 88 else width, null,
+                ),
+            )
+            views.setContentDescription(R.id.verse_reference_image, reference)
+        } else {
+            views.setTextViewTextSize(R.id.verse_reference, TypedValue.COMPLEX_UNIT_SP, style.referenceSize)
+            views.setTextViewText(R.id.verse_reference, styled(reference, style.referenceFont, style))
+        }
+
+        show(R.id.verse_bar, verse != null)
+        show(R.id.verse_previous_start, steppers && style.centered)
+        show(R.id.verse_previous, steppers && !style.centered)
+        show(R.id.verse_next, steppers)
+        val previous = broadcast(context, ACTION_PREVIOUS)
+        views.setOnClickPendingIntent(R.id.verse_previous_start, previous)
+        views.setOnClickPendingIntent(R.id.verse_previous, previous)
         views.setOnClickPendingIntent(R.id.verse_next, broadcast(context, ACTION_NEXT))
         views.setOnClickPendingIntent(
-            android.R.id.background,
+            R.id.verse_root,
             launchPendingIntent(context, verse?.uri ?: widgetUri("verse-lists")),
         )
-        manager.updateAppWidget(ids, views)
+        return views
+    }
+
+    private val fonts = mutableMapOf<String, Typeface?>()
+
+    /** A font that comes with the app, or null for the phone's own. */
+    private fun bundledFont(context: Context, font: String): Typeface? {
+        if (font.firstOrNull()?.isUpperCase() != true) return null
+        return fonts.getOrPut(font) {
+            try {
+                Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/$font.ttf")
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    /**
+     * [text] as a white picture, for the layout to colour. [width] is in dp.
+     * With a [height], in pixels, as much of the text as fits, in the middle of
+     * it; at size 0, as large as fits. Without, one bold line.
+     */
+    private fun picture(
+        context: Context, text: String, font: Typeface, style: Style, sp: Float, width: Int, height: Float?,
+    ): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val pixels = (width * metrics.density).toInt().coerceAtLeast(1)
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = font
+            color = Color.WHITE
+            isFakeBoldText = height == null
+        }
+        fun layout(size: Float, lines: Int): StaticLayout {
+            paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
+            return StaticLayout.Builder.obtain(text, 0, text.length, paint, pixels)
+                .setAlignment(if (style.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(lines)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+        }
+        var size = if (sp > 0) sp else 20f
+        var drawn = layout(size, if (height == null) 1 else Int.MAX_VALUE)
+        if (height != null) {
+            while (sp <= 0 && size > 12 && drawn.height > height) drawn = layout(--size, Int.MAX_VALUE)
+            if (drawn.height > height) {
+                val fit = (0 until drawn.lineCount).count { drawn.getLineBottom(it) <= height }
+                drawn = layout(size, fit.coerceAtLeast(1))
+            }
+        }
+        val tall = maxOf(height?.toInt() ?: 0, drawn.height, 1)
+        return Bitmap.createBitmap(metrics, pixels, tall, Bitmap.Config.ARGB_8888).also {
+            val canvas = Canvas(it)
+            canvas.translate(0f, (tall - drawn.height) / 2f)
+            drawn.draw(canvas)
+        }
+    }
+
+    /** Spans, as a widget's font and alignment cannot be set any other way. */
+    private fun styled(text: String, font: String, style: Style): CharSequence =
+        SpannableString(text).apply {
+            if (font.isNotEmpty()) setSpan(TypefaceSpan(font), 0, length, 0)
+            if (style.centered) {
+                setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_CENTER), 0, length, 0)
+            }
+        }
+
+    private fun lineHeight(context: Context, font: String, sp: Float) = Paint().apply {
+        typeface = bundledFont(context, font)
+            ?: Typeface.create(font.ifEmpty { "sans-serif" }, Typeface.NORMAL)
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics,
+        )
+    }.fontSpacing
+
+    /**
+     * How tall the verse can be, in pixels; null if the phone does not say. Text
+     * only ends in "…" at a set number of lines; otherwise its last one is cut
+     * through.
+     */
+    private fun verseRoom(context: Context, options: Bundle, style: Style, bar: Boolean): Float? {
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        if (height <= 0) return null
+        val density = context.resources.displayMetrics.density
+        val barHeight =
+            if (bar) maxOf(40 * density, lineHeight(context, style.referenceFont, style.referenceSize)) else 0f
+        // 16dp: the padding above and below. 4dp: the room text keeps around itself.
+        return ((height - 16 - 4) * density - barHeight).coerceAtLeast(1f)
     }
 
     private fun drawNotification(context: Context, config: Config, verse: LockVerse?) {

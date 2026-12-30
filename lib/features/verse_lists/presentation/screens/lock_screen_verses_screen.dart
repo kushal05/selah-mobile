@@ -102,6 +102,13 @@ class LockScreenVersesScreen extends ConsumerWidget {
                   ? null
                   : toggleNotification,
             ),
+            ListTile(
+              leading: const Icon(Icons.palette_outlined),
+              title: Text(t.widgetAppearance),
+              subtitle: Text(t.widgetAppearanceSubtitle),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(Routes.verseWidgetAppearance),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
               child: Text(t.lockScreenWidgetTitle,
@@ -109,6 +116,7 @@ class LockScreenVersesScreen extends ConsumerWidget {
             ),
             for (final step in [
               t.lockScreenWidgetHome,
+              t.lockScreenWidgetEdit,
               t.lockScreenWidgetPixel,
               t.lockScreenWidgetSamsung,
               t.lockScreenWidgetOther,

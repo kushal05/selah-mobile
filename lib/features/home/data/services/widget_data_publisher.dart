@@ -13,6 +13,7 @@ import '../../../../core/sync/repositories/prayer_repository.dart';
 import '../../../../core/sync/utils/sync_logger.dart';
 import '../../../bible/domain/models/bible_reference.dart';
 import '../../../prayers/domain/services/pray_today_service.dart';
+import '../../../verse_lists/domain/verse_widget_style.dart';
 
 /// The verses the lock screen rotates through, and how.
 class LockVerses {
@@ -23,6 +24,7 @@ class LockVerses {
 
   /// The Bible version a tap opens: the reader's own.
   final String version;
+  final VerseWidgetStyle style;
 
   const LockVerses({
     required this.listName,
@@ -30,6 +32,7 @@ class LockVerses {
     required this.notification,
     required this.verses,
     this.version = '',
+    this.style = const VerseWidgetStyle(),
   });
 
   /// Nothing to show; also takes the notification down.
@@ -42,6 +45,7 @@ class LockVerses {
         'intervalHours': intervalHours,
         'notification': notification,
         'version': version,
+        'style': style.toJson(),
         'verses': [
           for (final v in verses.take(200))
             {

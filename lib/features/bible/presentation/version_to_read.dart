@@ -8,7 +8,9 @@ import 'providers/bible_providers.dart';
 /// The version to open a chapter in. With none installed it opens where one can
 /// be downloaded instead, and returns null; also if [context] is gone.
 Future<String?> versionToRead(BuildContext context, WidgetRef ref) async {
-  final version = await loadDefaultBibleVersion(ref.read);
+  // Not ref.read, which throws if the screen is left while the list loads.
+  final version = await loadDefaultBibleVersion(
+      ProviderScope.containerOf(context, listen: false).read);
   if (!context.mounted) return null;
   if (ref.read(bibleTranslationsProvider).isNotEmpty) return version;
   // The versions screen adds to a Bible that is there; the tab's first page

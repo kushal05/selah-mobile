@@ -1,5 +1,7 @@
 // Reading plans: progress, missed days, the Bible habit, reminders, screens.
 
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -81,9 +83,9 @@ void main() {
 
   // John 1-6 in three days of two chapters.
   const schedule = PlanSchedule([
-    [(bookId: 43, chapter: 1), (bookId: 43, chapter: 2)],
-    [(bookId: 43, chapter: 3), (bookId: 43, chapter: 4)],
-    [(bookId: 43, chapter: 5), (bookId: 43, chapter: 6)],
+    [PlanReading(43, 1), PlanReading(43, 2)],
+    [PlanReading(43, 3), PlanReading(43, 4)],
+    [PlanReading(43, 5), PlanReading(43, 6)],
   ]);
   void clock(int month, int day) => TestClock.setFixed(
       DateTime(2027, month, day, 9).millisecondsSinceEpoch);
@@ -118,8 +120,8 @@ void main() {
     await db.close();
   });
 
-  Future<String> start({int startDay = 20270301}) =>
-      repo.start(title: 'John', schedule: schedule, startDay: startDay);
+  Future<String> start({int startDay = 20270301, String title = 'John'}) =>
+      repo.start(title: title, schedule: schedule, startDay: startDay);
   Future<PlanState> state(String id, {int today = 20270301}) async {
     final plan = (await repo.watchPlans().first).firstWhere((p) => p.id == id);
     return PlanState(
@@ -237,7 +239,7 @@ void main() {
       await repo.resume(await state(later, today: 20270315));
       expect((await state(later, today: 20270315)).todayNumber, 1);
 
-      final over = await start();
+      final over = await start(title: 'Over');
       clock(3, 20);
       await repo.pause(over);
       await repo.resume(await state(over, today: 20270325));
@@ -251,6 +253,156 @@ void main() {
       await repo.pause(id);
       await repo.resume(await state(id));
       expect((await state(id)).plan.startDay, 20270301);
+    });
+  });
+
+  group('the same plan twice', () {
+    /// As another phone would have started it while offline.
+    Future<String> copy(String id, {String status = 'active'}) async {
+      final plan = await (db.select(db.readingPlans)
+            ..where((p) => p.id.equals(id)))
+          .getSingle();
+      final other = '$id-copy$status';
+      await db.into(db.readingPlans).insert(plan.copyWith(
+          id: other, status: status, createdAt: plan.createdAt + 1));
+      return other;
+    }
+
+    test('starting one being followed, or paused, gives that one', () async {
+      final id = await start();
+      expect(await start(startDay: 20270401), id);
+      expect((await state(id)).plan.startDay, 20270301);
+      await repo.pause(id);
+      expect(await start(), id);
+      expect(await start(title: 'Another'), isNot(id));
+
+      final ready = await repo.start(
+          title: 'A', schedule: schedule, startDay: 20270301, templateKey: 'k');
+      expect(
+          await repo.start(
+              title: 'In another language', schedule: schedule,
+              startDay: 20270301, templateKey: 'k'),
+          ready);
+    });
+
+    test('one finished or deleted can be started again', () async {
+      final id = await start();
+      await repo.setRead(id, [
+        for (var d = 1; d <= 3; d++) ...[_k(d), _k(d, 1)],
+      ], read: true);
+      final again = await start();
+      expect(again, isNot(id));
+      await repo.delete(again);
+      expect(await start(), isNot(again));
+    });
+
+    test('of duplicates, the one with the most read is kept, else the oldest',
+        () async {
+      final id = await start();
+      final other = await copy(id);
+      final done = await copy(id, status: 'completed');
+      Future<Map<String, String>> spare() async => {
+            for (final e in duplicatePlans([
+              for (final p in await repo.watchPlans().first) await state(p.id),
+            ]).entries)
+              e.key.plan.id: e.value.plan.id,
+          };
+      expect(await spare(), {other: id});
+      expect(await start(), id);
+      await repo.setRead(other, [_k(1)], read: true);
+      expect(await spare(), {id: other});
+      expect(await start(), other);
+      // The finished one is neither a duplicate nor in the way.
+      // Removing them keeps the oldest, with what was read in the other.
+      expect(await repo.removeDuplicates(), {other: id});
+      expect({for (final p in await repo.watchPlans().first) p.id}, {id, done});
+      expect((await state(id)).read, {_k(1)});
+      final before = await ops();
+      expect(await repo.removeDuplicates(), isEmpty);
+      expect(await ops(), before);
+    });
+
+    test('two devices removing them before they sync keep the same one',
+        () async {
+      // Which is read furthest differs between the two.
+      Future<Set<String>> left(String furthest) async {
+        final id = await start();
+        final other = await copy(id);
+        await repo.setRead(furthest == 'old' ? id : other,
+            [_k(1), _k(1, 1)], read: true);
+        await repo.removeDuplicates();
+        final plans = await db.select(db.readingPlans).get();
+        final kept = plans.singleWhere((p) => p.deleted == 0);
+        expect((await state(kept.id)).read, {_k(1), _k(1, 1)});
+        final result = {kept.id == id ? 'old' : 'new'};
+        await repo.delete(id);
+        return result;
+      }
+
+      expect(await left('old'), {'old'});
+      expect(await left('new'), {'old'});
+    });
+
+    test('the one kept goes on as the one being followed did', () async {
+      final id = await start();
+      final other = await copy(id);
+      await repo.pause(id);
+      await repo.moveTo(other, 20270315);
+      // Nothing read in either: the one not paused is the one followed.
+      expect(await start(), other);
+      await repo.removeDuplicates();
+      final kept = await state(id);
+      expect((kept.status, kept.plan.startDay), (PlanStatus.active, 20270315));
+    });
+
+    test('read half in each, it is finished', () async {
+      final id = await start();
+      final other = await copy(id);
+      await repo.setRead(id, [_k(1), _k(1, 1), _k(2)], read: true);
+      await repo.setRead(other, [_k(2, 1), _k(3), _k(3, 1)], read: true);
+      await repo.removeDuplicates();
+      final plan = (await repo.watchPlans().first).single;
+      expect((plan.id, plan.status), (id, 'completed'));
+    });
+
+    test('a reminder follows when another phone removes its copy', () async {
+      container.listen(planReminderSyncProvider, (_, _) {});
+      final id = await start();
+      final other = await copy(id);
+      const seven = TimeOfDay(hour: 7, minute: 0);
+      await container.read(planRemindersProvider.notifier).set(other, seven);
+      Future<void> settle() =>
+          Future<void>.delayed(const Duration(milliseconds: 300));
+      await settle();
+      expect(notifications.scheduled.keys, [planReminderId(other)]);
+      await repo.delete(other);
+      await settle();
+      expect(container.read(planRemindersProvider), {id: seven});
+      expect(notifications.scheduled.keys, [planReminderId(id)]);
+      // One started again after a delete is not the one that was kept.
+      await repo.delete(id);
+      await settle();
+      clock(3, 2);
+      await start();
+      await settle();
+      expect(container.read(planRemindersProvider), {id: seven});
+      expect(notifications.scheduled, isEmpty);
+    });
+
+    test('one this version cannot read neither blocks a start nor is removed',
+        () async {
+      final id = await repo.start(
+          title: 'A', schedule: schedule, startDay: 20270301, templateKey: 'k');
+      final other = await copy(id);
+      await (db.update(db.readingPlans)..where((p) => p.id.equals(id)))
+          .write(const ReadingPlansCompanion(schedule: Value('{"v":2}')));
+      expect(await repo.removeDuplicates(), isEmpty);
+      await repo.delete(other);
+      expect(
+          await repo.start(
+              title: 'A', schedule: schedule, startDay: 20270301,
+              templateKey: 'k'),
+          isNot(anyOf(id, other)));
     });
   });
 
@@ -278,7 +430,7 @@ void main() {
         Future<void>.delayed(const Duration(milliseconds: 250));
     container.listen(planReminderSyncProvider, (_, _) {});
     final id = await start();
-    final other = await start();
+    final other = await start(title: 'Other');
     final reminders = container.read(planRemindersProvider.notifier);
     await reminders.set(id, const TimeOfDay(hour: 7, minute: 5));
     await reminders.set(other, const TimeOfDay(hour: 8, minute: 0));
@@ -442,7 +594,7 @@ void main() {
 
   test('one plan that cannot be read does not hide the others', () async {
     final id = await start();
-    final bad = await start();
+    final bad = await start(title: 'Bad');
     await (db.update(db.readingPlans)..where((p) => p.id.equals(bad)))
         .write(const ReadingPlansCompanion(schedule: Value('{"v":2}')));
     container.listen(planStatesProvider, (_, _) {});
@@ -507,10 +659,7 @@ void main() {
                         return Scaffold(
                           body: _Reader(
                             planReadingFromQuery(q)!,
-                            (
-                              bookId: int.parse(q['bookId']!),
-                              chapter: int.parse(q['chapter']!)
-                            ),
+                            PlanReading(int.parse(q['bookId']!), int.parse(q['chapter']!)),
                           ),
                         );
                       }),
@@ -897,6 +1046,107 @@ void main() {
       expect(router.state.uri.path, isNot(contains(id)));
       expect(find.text('Day 1 of 3'), findsOneWidget);
       expect(await tester.runAsync(() => repo.watchPlans().first), hasLength(2));
+    });
+
+    testWidgets('a plan in progress says so and opens; duplicates can go',
+        (tester) async {
+      Future<int> count() async =>
+          (await tester.runAsync(() => repo.watchPlans().first))!.length;
+      await pump(tester, '/bible/plans');
+      await tester.scrollUntilVisible(find.text('Psalms in 60 days'), 100);
+      await tester.tap(find.text('Psalms in 60 days'));
+      await settle(tester);
+      await tester.tap(find.text('Start plan'));
+      await settle(tester);
+      final id = router.state.pathParameters['id']!;
+      router.go('/bible/plans');
+      await settle(tester);
+      expect(find.text('Remove duplicate plans'), findsNothing);
+      final started = find.text('In progress · Day 1 of 60');
+      await tester.scrollUntilVisible(started, 100);
+      await tester.tap(started);
+      await settle(tester);
+      expect(router.state.pathParameters['id'], id);
+
+      router.go('/bible/plans');
+      await settle(tester);
+      // One write at a time: the screen's reads wait for the test's clock.
+      final plan = (await tester
+          .runAsync(() => db.select(db.readingPlans).getSingle()))!;
+      unawaited(repo.setRead(id, [_k(1)], read: true));
+      await settle(tester);
+      unawaited(db.into(db.readingPlans).insert(plan.copyWith(id: 'copy')));
+      await settle(tester);
+      await tester.scrollUntilVisible(find.text('Remove duplicate plans'), -100);
+      expect(find.text('1 extra copy of a plan you are following'),
+          findsOneWidget);
+      await tester.tap(find.text('Remove duplicate plans'));
+      await settle(tester);
+      expect(await count(), 2);
+      await tester.tap(find.text('Remove'));
+      await settle(tester);
+      expect((await tester.runAsync(() => repo.watchPlans().first))!.single.id, id);
+      expect(find.text('Remove duplicate plans'), findsNothing);
+    });
+
+    testWidgets('which duplicates go is decided once the user has agreed',
+        (tester) async {
+      final id = (await tester.runAsync(start))!;
+      final plan = (await tester
+          .runAsync(() => db.select(db.readingPlans).getSingle()))!;
+      await tester.runAsync(
+          () => db.into(db.readingPlans).insert(plan.copyWith(
+              id: 'copy', createdAt: plan.createdAt + 1)));
+      const seven = TimeOfDay(hour: 7, minute: 0);
+      await tester.runAsync(() =>
+          container.read(planRemindersProvider.notifier).set('copy', seven));
+      await pump(tester, '/bible/plans');
+      // A sync brings a reading in the spare one while the user is asked.
+      await tester.tap(find.text('Remove duplicate plans'));
+      await settle(tester);
+      unawaited(repo.setRead('copy', [_k(1)], read: true));
+      await settle(tester);
+      await tester.tap(find.text('Remove'));
+      await settle(tester);
+      expect((await tester.runAsync(() => repo.watchPlans().first))!.single.id,
+          id);
+      expect((await tester.runAsync(() => repo.watchRead().first))![id],
+          {_k(1)});
+      // The reminder was on the one that went.
+      expect(container.read(planRemindersProvider), {id: seven});
+    });
+
+    testWidgets('a kept plan deleted elsewhere meanwhile leaves the other',
+        (tester) async {
+      final id = (await tester.runAsync(start))!;
+      final plan = (await tester
+          .runAsync(() => db.select(db.readingPlans).getSingle()))!;
+      await tester.runAsync(
+          () => db.into(db.readingPlans).insert(plan.copyWith(id: 'copy')));
+      await tester.runAsync(() => repo.setRead(id, [_k(1)], read: true));
+      await pump(tester, '/bible/plans');
+      await tester.tap(find.text('Remove duplicate plans'));
+      await settle(tester);
+      unawaited(repo.delete(id));
+      await settle(tester);
+      await tester.tap(find.text('Remove'));
+      await settle(tester);
+      expect((await tester.runAsync(() => repo.watchPlans().first))!.single.id,
+          'copy');
+    });
+
+    testWidgets('one that has not started is not called in progress',
+        (tester) async {
+      await tester.runAsync(() => repo.start(
+          title: 'P', schedule: schedule, startDay: 20270310,
+          templateKey: 'psalms_60'));
+      await pump(tester, '/bible/plans');
+      final starts = find.textContaining('Starts', skipOffstage: false);
+      await tester.scrollUntilVisible(
+          find.widgetWithText(ListTile, 'Psalms in 60 days'), 100);
+      expect(starts, findsNWidgets(2));
+      expect(find.textContaining('In progress', skipOffstage: false),
+          findsNothing);
     });
 
     testWidgets('make your own: books, days, then it is there', (tester) async {

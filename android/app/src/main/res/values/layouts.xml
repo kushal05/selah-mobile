@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The same layout under another id, for when LockVerses.kt sets the
+         colours. The home screen keeps its views while the id is the same, so
+         going back to the phone's own colours would keep the chosen ones. -->
+    <item name="widget_verse_list_colored" type="layout">@layout/widget_verse_list</item>
+</resources>
