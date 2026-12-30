@@ -1,7 +1,7 @@
 name: notify
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.2.4+62
+version: 0.2.4+66
 
 environment:
   sdk: ^3.10.7
@@ -80,3 +80,34 @@ flutter:
   assets:
     - assets/images/
     - assets/bible/
+    # Their licences travel with the fonts.
+    - assets/fonts/
+  # For the verse widget, which finds them by name: LockVerses.kt.
+  fonts:
+    - family: Lora
+      fonts:
+        - asset: assets/fonts/Lora.ttf
+    - family: EBGaramond
+      fonts:
+        - asset: assets/fonts/EBGaramond.ttf
+    - family: PlayfairDisplay
+      fonts:
+        - asset: assets/fonts/PlayfairDisplay.ttf
+    - family: Cinzel
+      fonts:
+        - asset: assets/fonts/Cinzel.ttf
+    - family: LibreBaskerville
+      fonts:
+        - asset: assets/fonts/LibreBaskerville.ttf
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito.ttf
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins.ttf
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/Caveat.ttf
+    - family: GreatVibes
+      fonts:
+        - asset: assets/fonts/GreatVibes.ttf
