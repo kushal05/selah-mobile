@@ -1381,10 +1381,11 @@ class AppTheme {
       // its icon colour from here, then from the global IconTheme — and this
       // theme never sets a global icon colour, so it fell through to Material's
       // default black and drew near-black dots on the dark cards. The same muted
-      // tone list tiles use. The gap is wider than menus: this theme sets an
-      // icon colour only inside appBarTheme, so any icon elsewhere that has no
-      // colour of its own is near-black on dark surfaces too.
+      // tone list tiles use.
       popupMenuTheme: base.popupMenuTheme.copyWith(iconColor: darkTextMuted),
+      // copyWith keeps the light theme's black otherwise, for every icon with no
+      // colour of its own.
+      iconTheme: const IconThemeData(color: darkTextPrimary),
       bottomSheetTheme: base.bottomSheetTheme.copyWith(
         backgroundColor: darkSurface,
       ),

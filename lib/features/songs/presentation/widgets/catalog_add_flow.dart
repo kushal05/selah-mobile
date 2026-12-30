@@ -62,7 +62,11 @@ Future<String?> addCatalogSongToLibrary(
         behavior: SnackBarBehavior.floating,
         action: SnackBarAction(
           label: strings.openSong,
-          onPressed: () => router.push('/songs/${result.songId}'),
+          onPressed: () {
+            // As in the results: coming back must not open the keyboard.
+            FocusManager.instance.primaryFocus?.unfocus();
+            router.push('/songs/${result.songId}');
+          },
         ),
       ),
     );

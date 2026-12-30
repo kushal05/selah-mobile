@@ -16,6 +16,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:notify/core/database/sync_database.dart';
 import 'package:notify/core/sync/providers/sync_providers.dart';
+import 'package:notify/core/theme/app_theme.dart';
+import 'package:notify/core/theme/theme_colors.dart';
 import 'package:notify/features/songs/presentation/screens/add_song_screen.dart';
 import 'package:notify/features/songs/presentation/screens/song_detail_screen.dart';
 import 'package:notify/features/songs/presentation/screens/songs_home_screen.dart';
@@ -185,6 +187,33 @@ void main() {
   });
 
   group('song detail', () {
+    for (final theme
+        in {'light': AppTheme.light(), 'dark': AppTheme.dark()}.entries) {
+      testWidgets('the full screen button can be seen on ${theme.key}',
+          (tester) async {
+        final id = await song(tester, 'Majesty');
+        await pump(tester, Theme(data: theme.value, child: SongDetailScreen(songId: id)));
+        final glyph = tester.widget<RichText>(find.descendant(
+            of: find.byIcon(Icons.fullscreen), matching: find.byType(RichText)));
+        final colour = glyph.text.style!.color!;
+        final page = theme.value.scaffoldBackgroundColor.computeLuminance();
+        final ink = colour.computeLuminance();
+        final ratio = ink > page
+            ? (ink + 0.05) / (page + 0.05)
+            : (page + 0.05) / (ink + 0.05);
+        expect(ratio, greaterThanOrEqualTo(3));
+        expect(tester.element(find.byIcon(Icons.fullscreen)).accentInk(AppTheme.orange), colour);
+      });
+    }
+
+    testWidgets('an icon with no colour of its own shows on the dark theme',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.dark(), home: const Scaffold(body: Icon(Icons.add))));
+      expect(IconTheme.of(tester.element(find.byIcon(Icons.add))).color,
+          AppTheme.darkTextPrimary);
+    });
+
     testWidgets('shows a chip per songbook and hides a book that repeats one',
         (tester) async {
       final hymns = await songbook(tester, 'Hymns');

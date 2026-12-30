@@ -273,7 +273,8 @@ class _SongDetailScreenState extends ConsumerState<SongDetailScreen> {
           const Spacer(),
           IconButton(
             tooltip: l10n(context).fullScreen,
-            icon: const Icon(Icons.fullscreen),
+            icon: Icon(Icons.fullscreen,
+                color: context.accentInk(AppTheme.orange)),
             onPressed: () => setState(() => _isFullscreen = true),
           ),
         ],
