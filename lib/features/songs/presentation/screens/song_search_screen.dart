@@ -192,6 +192,13 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
                 width: double.infinity,
                 child: SegmentedButton<_SongSearchScope>(
                   showSelectedIcon: false,
+                  // The theme's own selected colour is a purple.
+                  style: SegmentedButton.styleFrom(
+                    selectedBackgroundColor: AppTheme.orange,
+                    selectedForegroundColor: AppTheme.onAccent(AppTheme.orange),
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                    side: BorderSide(color: context.hairline),
+                  ),
                   segments: [
                     ButtonSegment(
                       value: _SongSearchScope.mySongs,
@@ -417,7 +424,12 @@ class _SongSearchScreenState extends ConsumerState<SongSearchScreen> {
           song: song,
           matchedTagIds: ranked.matchedTagIds,
           searchQuery: _searchController.text.trim(),
-          onTap: () => context.push('/songs/${song.id}'),
+          onTap: () {
+            // Else the field gets the focus back on return, and the keyboard
+            // covers the results.
+            FocusManager.instance.primaryFocus?.unfocus();
+            context.push('/songs/${song.id}');
+          },
         );
       },
     );

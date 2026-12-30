@@ -299,6 +299,39 @@ void main() {
         expect(field.decoration!.focusedBorder, isNotNull);
       });
 
+      testWidgets('has orange tabs and language chips, with readable labels',
+          (tester) async {
+        await _pumpScreen(tester, theme: theme.value);
+        Color label(String text) => tester
+            .widget<RichText>(find.descendant(
+                of: find.text(text), matching: find.byType(RichText)))
+            .text
+            .style!
+            .color!;
+        Color ground(String text) => tester
+            .widget<Material>(find
+                .ancestor(of: find.text(text), matching: find.byType(Material))
+                .first)
+            .color!;
+        final page = theme.value.scaffoldBackgroundColor;
+
+        expect(ground('My songs'), AppTheme.orange);
+        expect(_ratio(label('My songs'), AppTheme.orange),
+            greaterThanOrEqualTo(4.5));
+        expect(_ratio(label('Catalog'), page), greaterThanOrEqualTo(4.5));
+
+        await tester.tap(find.text('Catalog'));
+        await tester.pumpAndSettle();
+        expect(ground('Catalog'), AppTheme.orange);
+        expect(ground('My songs'), isNot(AppTheme.orange));
+
+        final all = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All'));
+        expect((all.selected, all.selectedColor), (true, AppTheme.orange));
+        expect(_ratio(label('All'), AppTheme.orange), greaterThanOrEqualTo(4.5));
+        expect(_ratio(label('Telugu'), theme.value.chipTheme.backgroundColor!),
+            greaterThanOrEqualTo(4.5));
+      });
+
       testWidgets('has an orange cursor and selection handles', (tester) async {
         await _pumpScreen(tester, theme: theme.value);
         final ink = tester

@@ -20,6 +20,7 @@ import 'package:notify/core/sync/providers/sync_providers.dart';
 import 'package:notify/core/sync/services/api_interceptor.dart';
 import 'package:notify/core/sync/services/auth_service.dart';
 import 'package:notify/core/sync/services/catalog_api_service.dart';
+import 'package:notify/features/songs/presentation/screens/song_search_screen.dart';
 import 'package:notify/features/songs/presentation/widgets/catalog_search_results.dart';
 import 'package:notify/l10n/app_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -171,6 +172,85 @@ void main() {
     expect(find.text('Telugu · Telugu Christian Songs #12'), findsOneWidget);
     expect(find.text('యెహోవా మహిమ నీ మీద'), findsOneWidget);
     expect(find.byTooltip('Add to my library'), findsNWidgets(2));
+  });
+
+  group('coming back to the results does not bring the keyboard up', () {
+    Future<void> search(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final router = GoRouter(routes: [
+        GoRoute(path: '/', builder: (_, _) => const SongSearchScreen()),
+        for (final path in ['/songs/:id', '/songs/catalog/:id'])
+          GoRoute(path: path, builder: (_, _) => const Scaffold(body: Text('a song'))),
+      ]);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          routerConfig: router,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      ));
+      await settle(tester);
+      expect(tester.testTextInput.isVisible, isTrue,
+          reason: 'opening search is still for typing');
+      await tester.enterText(find.byType(TextField), 'grace');
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+    }
+
+    Future<void> openAndComeBack(WidgetTester tester, Finder song) async {
+      await tester.tap(song);
+      await tester.pumpAndSettle();
+      expect(find.text('a song'), findsOneWidget);
+      GoRouter.of(tester.element(find.text('a song'))).pop();
+      await tester.pumpAndSettle();
+      await settle(tester);
+      expect(find.text('a song'), findsNothing);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('grace'), findsOneWidget, reason: 'the search is kept');
+      // Tapping the field still brings it up.
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isTrue);
+    }
+
+    testWidgets('from a song of your own', (tester) async {
+      await run(tester, () => container
+          .read(songRepositoryProvider)
+          .createSong(userId: _userId, title: 'Amazing Grace'));
+      await search(tester);
+      await openAndComeBack(tester, find.text('Amazing Grace'));
+    });
+
+    testWidgets('from a catalog song', (tester) async {
+      answerWith([_talavanchaku]);
+      await search(tester);
+      await tester.tap(find.text('Catalog'));
+      await settle(tester);
+      await openAndComeBack(tester, find.text('Talavanchaku nestamaa'));
+    });
+
+    testWidgets('from the songbook prompt, then from the song added',
+        (tester) async {
+      answerWith([_talavanchaku]);
+      await search(tester);
+      await tester.tap(find.text('Catalog'));
+      await settle(tester);
+      await tester.tap(find.byTooltip('Add to my library'));
+      await settle(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create Song'));
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Select Songbook'), findsNothing);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await openAndComeBack(tester, find.text('Open song'));
+      await openAndComeBack(tester, find.text('In your library'));
+    });
   });
 
   testWidgets('a query under two characters shows the prompt and asks nothing',

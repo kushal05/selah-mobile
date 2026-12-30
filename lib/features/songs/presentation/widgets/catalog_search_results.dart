@@ -167,6 +167,7 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
 
   Future<void> _add(CatalogSongSummary song) async {
     if (!_adding.add(song.id)) return;
+    _leaveSearchField();
     try {
       await addCatalogSongToLibrary(context, ref, catalogSongId: song.id);
       if (mounted) await _refreshLibrary();
@@ -175,7 +176,12 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
     }
   }
 
+  /// Closes the keyboard before something opens over the results. Else the
+  /// search field gets the focus back on return, and the keyboard with it.
+  void _leaveSearchField() => FocusManager.instance.primaryFocus?.unfocus();
+
   Future<void> _openPreview(CatalogSongSummary song) async {
+    _leaveSearchField();
     await context.push('/songs/catalog/${song.id}');
     if (mounted) await _refreshLibrary();
   }
@@ -203,21 +209,30 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         children: [
-          ChoiceChip(
-            label: Text(l10n(context).all),
-            selected: _language == null,
-            onSelected: (_) => _setLanguage(null),
-          ),
+          _languageChip(l10n(context).all, null),
           for (final (code, name) in _languageFilters) ...[
             const SizedBox(width: 8),
-            ChoiceChip(
-              label: Text(name),
-              selected: _language == code,
-              onSelected: (_) => _setLanguage(code),
-            ),
+            _languageChip(name, code),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _languageChip(String name, String? code) {
+    final selected = _language == code;
+    return ChoiceChip(
+      label: Text(name),
+      selected: selected,
+      // In the songs colour: the theme's is the app's blue.
+      selectedColor: AppTheme.orange,
+      labelStyle: selected
+          ? TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.onAccent(AppTheme.orange))
+          : null,
+      onSelected: (_) => _setLanguage(code),
     );
   }
 
@@ -236,6 +251,8 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
         icon: Icons.cloud_off_outlined,
         text: l10n(context).couldNotSearchCatalog,
         action: TextButton(
+          style: TextButton.styleFrom(
+              foregroundColor: context.accentInk(AppTheme.orange)),
           onPressed: _search,
           child: Text(l10n(context).retry),
         ),
@@ -257,8 +274,11 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Center(
               child: _loadingMore
-                  ? const CircularProgressIndicator()
+                  ? CircularProgressIndicator(
+                      color: context.accentInk(AppTheme.orange))
                   : TextButton(
+                      style: TextButton.styleFrom(
+                          foregroundColor: context.accentInk(AppTheme.orange)),
                       onPressed: _loadMore,
                       child: Text(l10n(context).showMoreResults),
                     ),
@@ -274,7 +294,10 @@ class _CatalogSearchResultsState extends ConsumerState<CatalogSearchResults> {
           onAdd: () => _add(song),
           onOpenInLibrary: libraryId == null
               ? null
-              : () => context.push('/songs/$libraryId'),
+              : () {
+                  _leaveSearchField();
+                  context.push('/songs/$libraryId');
+                },
         );
       },
     );
